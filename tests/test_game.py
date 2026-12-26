@@ -128,6 +128,18 @@ def test_rules():
     # a wounded raider dies to a "just enough" beam
     f = F(k=2, x=5, y=2, hp=300, full=300); s.here.append(f); s.map[9 + 4] = 2; s.foes[s.sec] = 1; n.v('gS')[sym('left')] += 1
     k = s.kraid; n.cell(5, 2); assert 'strength 300, range 3' in text(n, 'status'); n.click('Beams'); n.pick('Just'); assert s.kraid == k + 1; check(n)
+    # shots show for a moment, then clear by themselves
+    fx = lambda: len(n.v('gFx'))
+    def foe():
+        s.here.append(F(k=2, x=5, y=2, hp=300, full=300)); s.map[9 + 4] = 2; s.foes[s.sec] = 1; n.v('gS')[sym('left')] += 1
+        n.cell(5, 2); n.click('Beams'); n.pick('Just'); assert fx() > 0
+    n.run(2000); assert fx() == 0, 'shots stayed on the map'
+    foe(); n.run(1000); foe(); n.run(1000); assert fx() > 0, 'an old timer cleared new shots'
+    n.run(1000); assert fx() == 0
+    foe(); q = next(k for k in range(64) if k != s.sec and s.foes[k] == 0 and s.known[k] is not None); n.sector(q); at = s.sec; n.click('Jump')
+    assert s.sec != at and fx() == 0, 'shots followed us'; check(n); n.run(2000)
+    s.map[:] = [0] * 81; s.map[4 * 9 + 4] = 1; s.here.clear(); n.v('gS')[sym('left')] -= s.foes[s.sec]; s.foes[s.sec] = 0
+    s.world[s.sec] = 0; n.v('gS').update({sym('x'): 5, sym('y'): 5})
     # docking fills everything
     s.map[(5 - 1) * 9 + 5] = 6; s.fort[s.sec] = 1; n.v('gS').update({sym('torps'): 1, sym('energy'): 900}); n.click('Dock')
     assert s.docked and s.torps == 8 and s.energy == 4000; check(n)
@@ -149,7 +161,7 @@ def test_rules():
         assert fits(page(n)) <= 12, page(n)
         n.click('Next' if i < 2 else 'OK', sl)
     assert not n.slips
-    n.ip.send(info, 'DoInfoAbout', []); assert '1.0.1' in page(n); n.click('OK', n.slips[-1])
+    n.ip.send(info, 'DoInfoAbout', []); assert '1.0.2' in page(n); n.click('OK', n.slips[-1])
     s.dmg[:] = [1234] * 9; n.click('Damage'); assert fits(page(n)) <= 12, page(n); n.click('OK', n.slips[-1])
     n.v('gS').update({sym('calls'): 2, sym('lostForts'): 1}); n.click('More...'); n.pick('Score'); assert fits(page(n)) <= 12
     n.close(n.base); assert not n.slips; ok(n)

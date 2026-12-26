@@ -1,6 +1,6 @@
 # NewtonRanger
 
-Version 1.0.1. See [CHANGELOG.md](CHANGELOG.md) for what changed in each version.
+Version 1.0.2. See [CHANGELOG.md](CHANGELOG.md) for what changed in each version.
 
 A turn-based space patrol game for the MessagePad 2000/2100 (Newton OS 2.1). You command the patrol ship *Halcyon* in the Lantern Reach, 64 sectors of space, and must destroy every Skarn raider before time runs out.
 
@@ -78,7 +78,7 @@ Build [tntk](https://github.com/ekoeppen/tntk) with `pkg/newt0-fixes.patch` appl
 
 `python3 tests/test_game.py` checks the rules in a simulated Newton, then has a robot captain play whole patrols at every rank, checking the game's state after each turn. With `-p` it runs the compiled package instead.
 
-In Einstein, 1.0.0 installed, opened and drew its first screen.
+In Einstein, starting a patrol, jumping and destroying a raider with beams have been seen to work.
 
 **Not tested yet:** a whole patrol in Einstein, a real Newton, and building in NTK.
 

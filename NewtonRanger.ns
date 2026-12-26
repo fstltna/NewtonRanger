@@ -17,7 +17,7 @@
 // =====================================================================
 
 // Version shown in About. Bumped with every change; see CHANGELOG.md.
-DefConst('kRgVersion, "1.0.1");
+DefConst('kRgVersion, "1.0.2");
 
 DefConst('kRgFrameStyle, {penSize: 2, penPattern: vfBlack, fillPattern: vfWhite});
 DefConst('kRgLineStyle,  {penSize: 1, penPattern: vfBlack});
@@ -82,6 +82,7 @@ DefConst('kRgMaxShield, 1500);
 DefConst('kRgMaxTorps, 8);
 DefConst('kRgMaxDrones, 3);
 DefConst('kRgMaxLog, 40);
+DefConst('kRgShotTime, 1500);       // how long shots stay on the map, in ms
 
 DefConst('kRgLevelNames, ["Cadet", "Pilot", "Captain", "Commodore", "Legend"]);
 DefConst('kRgLengthNames, ["Short (12 days)", "Medium (20 days)", "Long (32 days)"]);
@@ -490,6 +491,7 @@ DefConst('kRgBase, {
         self.rgBase := self;
         self.views := Clone({});
         self.gFx := Array(0, nil);
+        self.gFxNo := 0;
         self.gSel := nil;
         self.gChartSel := nil;
         self.viewBounds := RelBounds(b.appAreaLeft, b.appAreaTop,
@@ -711,6 +713,15 @@ DefConst('kRgBase, {
         return out;
     end,
 
+    // take the shots off the map, unless newer ones have been drawn since
+    ClearFx: func(n)
+    begin
+        if n <> self.gFxNo or Length(self.gFx) = 0 then return nil;
+        self.gFx := Array(0, nil);
+        if self.views and self.views.board then self.views.board:Dirty();
+        nil;
+    end,
+
     AddFx: func(kind, x, y, tx, ty) AddArraySlot(self.gFx, [kind, x, y, tx, ty]),
 
     // ---------------- a new game ----------------
@@ -808,6 +819,7 @@ DefConst('kRgBase, {
         s.here := Array(0, nil);
         s.stir := nil;
         self.gSel := nil;
+        self.gFx := Array(0, nil);
         if s.fort[sec] = 1 then :DropIn(kRgOutpost);
         if s.world[sec] > 0 then :DropIn(kRgWorld);
         for i := 1 to s.suns[sec] do :DropIn(kRgSun);
@@ -1603,6 +1615,7 @@ DefConst('kRgBase, {
         if w = 1 then return :SetStatus("Survey it first.");
         if w <> 3 then return :SetStatus("There's no ore here.");
         if s.shieldUp then return :SetStatus("Lower the shields first.");
+        self.gFx := Array(0, nil);
         s.world[s.sec] := 4;
         s.ore := s.ore + 1;
         :Say("The miners bring back a load of lumen ore.");
@@ -1615,6 +1628,7 @@ DefConst('kRgBase, {
         local s := self.gS;
         local n;
         if s.ore = 0 then return :SetStatus("We have no ore aboard.");
+        self.gFx := Array(0, nil);
         s.ore := s.ore - 1;
         if :Chance(12) then
         begin
@@ -1709,6 +1723,7 @@ DefConst('kRgBase, {
             return :SetStatus("Tap a far sector on the chart first.");
         if s.drones = 0 then return :SetStatus("No drones left.");
         if :Broken(kRgRadio) then return :SetStatus("The radio is damaged.");
+        self.gFx := Array(0, nil);
         s.drones := s.drones - 1;
         dx := sec mod 8 - s.sec mod 8;
         dy := sec div 8 - s.sec div 8;
@@ -2142,6 +2157,11 @@ DefConst('kRgBase, {
         end;
         foreach k in ['board, 'chart, 'energyBar, 'shieldBar] do
             if self.views.(k) then self.views.(k):Dirty();
+        if Length(self.gFx) > 0 then
+        begin
+            self.gFxNo := self.gFxNo + 1;
+            AddDelayedSend(self, 'ClearFx, [self.gFxNo], kRgShotTime);
+        end;
     end,
 
     // add to the message list, wrapping long lines
