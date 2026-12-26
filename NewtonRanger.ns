@@ -1,0 +1,2415 @@
+// =====================================================================
+//  NewtonRanger  -  NewtonScript source for NTK 1.6.x
+//  Target: MessagePad 2000/2100 (Newton OS 2.1), works in Einstein.
+//
+//  A game of space patrol: find and destroy the Skarn raiders in the
+//  Lantern Reach before time runs out.  One player, no network.
+//
+//  HOW TO BUILD: see README.md.  This text file goes ABOVE the layout
+//  in the NTK project, and the layout's base view (a plain clView) gets
+//  this one-line afterScript:
+//
+//      foreach slot, val in kRgBase do thisView.(slot) := val;
+//
+//  Plain ASCII on purpose (NTK reads MacRoman text files).
+//  Everything is counted in whole numbers.  Time is in hundredths of
+//  a day, so 250 means 2.5 days.
+// =====================================================================
+
+// Version shown in About. Bumped with every change; see CHANGELOG.md.
+DefConst('kRgVersion, "1.0.1");
+
+DefConst('kRgFrameStyle, {penSize: 2, penPattern: vfBlack, fillPattern: vfWhite});
+DefConst('kRgLineStyle,  {penSize: 1, penPattern: vfBlack});
+DefConst('kRgThickLine,  {penSize: 2, penPattern: vfBlack});
+DefConst('kRgGridStyle,  {penSize: 1, penPattern: vfLtGray});
+DefConst('kRgGrayLine,   {penSize: 2, penPattern: vfGray});
+DefConst('kRgGrayThin,   {penSize: 1, penPattern: vfGray});
+DefConst('kRgBlackStyle, {penSize: 1, penPattern: vfBlack, fillPattern: vfBlack});
+DefConst('kRgWhiteStyle, {penSize: 1, penPattern: vfBlack, fillPattern: vfWhite});
+DefConst('kRgGrayStyle,  {penSize: 1, penPattern: vfBlack, fillPattern: vfGray});
+DefConst('kRgLightStyle, {penSize: 1, penPattern: vfBlack, fillPattern: vfLtGray});
+DefConst('kRgFogStyle,   {penSize: 1, penPattern: vfLtGray, fillPattern: vfLtGray});
+
+// Small numbers are drawn as line segments [x1, y1, x2, y2] on a 4 x 8 grid
+DefConst('kRgSegs, [
+    [0,0,4,0], [4,0,4,4], [4,4,4,8], [0,8,4,8], [0,4,0,8], [0,0,0,4], [0,4,4,4],
+    [2,0,2,8], [2,0,0,2]
+]);
+DefConst('kRgDigits, [
+    [0,1,2,3,4,5], [7,8], [0,1,6,4,3], [0,1,6,2,3], [5,6,1,2],
+    [0,5,6,2,3], [0,5,6,4,3,2], [0,1,2], [0,1,2,3,4,5,6], [0,1,5,6,2,3]
+]);
+
+// The eight directions [x, y] in tenths, clockwise from up
+DefConst('kRgDirs, [
+    [0,-10], [7,-7], [10,0], [7,7], [0,10], [-7,7], [-10,0], [-7,-7]
+]);
+
+// The ship's outline, as [forward, right] steps from its middle
+DefConst('kRgHull, [
+    [9,0], [4,4], [-3,4], [-8,7], [-8,3], [-6,0], [-8,-3], [-8,-7], [-3,-4], [4,-4], [9,0]
+]);
+
+// What can be in a cell of the sector map
+DefConst('kRgEmpty, 0);
+DefConst('kRgShip, 1);
+DefConst('kRgRaider, 2);
+DefConst('kRgLancer, 3);
+DefConst('kRgWarlord, 4);
+DefConst('kRgSun, 5);
+DefConst('kRgOutpost, 6);
+DefConst('kRgWorld, 7);
+DefConst('kRgRift, 8);
+DefConst('kRgNames, ["Empty space", "The Halcyon", "Raider", "Lancer", "Warlord",
+    "Sun", "Outpost", "World", "Rift"]);
+
+// The ship's systems, in the order of the dmg array
+DefConst('kRgScanner, 0);
+DefConst('kRgLongScan, 1);
+DefConst('kRgBeams, 2);
+DefConst('kRgTubes, 3);
+DefConst('kRgShields, 4);
+DefConst('kRgDrive, 5);
+DefConst('kRgThrust, 6);
+DefConst('kRgRadio, 7);
+DefConst('kRgComputer, 8);
+DefConst('kRgSystems, ["Scanner", "Long scan", "Beams", "Tubes", "Shields",
+    "Drive", "Thrusters", "Radio", "Computer"]);
+
+DefConst('kRgMaxEnergy, 4000);
+DefConst('kRgMaxShield, 1500);
+DefConst('kRgMaxTorps, 8);
+DefConst('kRgMaxDrones, 3);
+DefConst('kRgMaxLog, 40);
+
+DefConst('kRgLevelNames, ["Cadet", "Pilot", "Captain", "Commodore", "Legend"]);
+DefConst('kRgLengthNames, ["Short (12 days)", "Medium (20 days)", "Long (32 days)"]);
+DefConst('kRgLengthDays, [12, 20, 32]);
+
+DefConst('kRgZap, {
+    sndFrameType: 'simpleSound,
+    samples: MakeBinaryFromHex(
+    "B0CFD0B58655332D4471A2C7D3C197663D2C395E8FBBD1CCAB7C4E312F4976A6"
+    "C8D2BF97673F2D375A89B5CFCEB38758372E406796BED1C9AA7C50332F466E9D"
+    "C2D1C6A5774D323048719EC2D1C6A5784E3330466E9BBFD0C8A97E53362F4166"
+    "92B9CECBB2895E3C2F3A5A84AEC9CFBD996E4832334A719CBFCFC8AC845A3B30"
+    "3C5B84ACC8CEBF9E744D3532446791B5CBCCB8946A4733344A6E97BACCCAB48F"
+    "674533354C7098BACCCAB49068473435496C94B6CACBB897704C363343638AAE"
+    "C6CCBFA27C573C323C567AA0BECCC7B18E6848353547668CAEC6CCBFA47F5B40"
+    "343A507297B6C9CAB99B77553C343D56789CB9C9C8B79874533C343E56789BB8"
+    "C8C8B89B78563E353C527295B3C6C9BCA2805F4436384A6789AAC1CAC3AE8F6D"
+    "4F3B364058789AB6C6C8BBA18160463838486283A3BCC8C5B599795A42373B4C"
+    "6888A6BDC8C4B397775942383B4C6787A5BCC7C4B49A7B5D45393A48617F9EB7"
+    "C5C6BAA385674D3C3842567391ADC0C7C1AF94765A44393B4A627F9CB4C3C6BC"
+    "A78B6E5341393E4E6785A1B7C4C4B9A4896C52403A3F4F6884A0B6C3C4BAA68C"
+    "6F56433B3E4C627E99B1C0C5BEAD94795E493D3C4558728DA6B9C3C2B6A2886D"
+    "55433C3E4C617B96ADBDC3BFB19C826751423C404F647E98AEBDC3BEB09B8268"
+    "52433C404E627B95ABBBC2BFB4A0886E57463E3F495B728BA3B5C0C1B9A9937B"
+    "634F423E4350647C94AAB9C1BFB5A38C745D4B413E4554688097ACBAC0BEB3A2"
+    "8C745E4C413F4553667D94A9B8BFBFB6A6917A6451443F434E5F748BA0B2BCBF"
+    "BAAE9C866F5B4B42404754677C92A6B5BDBEB7AA97816B584A42414856687E93"
+    "A6B5BDBEB7AA98836E5A4C4341475365798EA2B1BBBDB9AE9E8A766252474244"
+    "4D5C6F8397A9B5BCBCB5A997846F5D4E454346516073879AAAB6BCBBB4A79683"
+    "6F5D4F464347505E708497A7B3BABBB6AB9B897563544944454C58687B8E9FAD"
+    "B7BBB9B1A494826F5E514845474F5C6C7F91A1AEB7BAB8AFA393816F5E514945"
+    "474F5B6B7C8E9EACB5B9B8B1A697867564564C47474C5663748596A5B0B7B9B5"
+    "ADA191807060534B47484E5966778798A5B0B6B8B4ACA091817162554C48484D"
+    "5764738393A2ADB4B7B5AFA5978878685B514A484B525D6A7A8998A5AFB5B6B3"
+    "ACA1948575665A504A494C535D6B7A8997A4AEB4B6B3ADA39688796A5D534C4A"
+    "4B515A667482919EA9B1B4B4B0A89E908274665A514C4B4D535C687684929FA9"
+    "B0B4B3AFA89D918375685C534D4B4D525B6673808E9BA5ADB2B3B1ABA2978A7C"
+    "6F6359514D4C4F555E6A7784919DA7AEB2B2AFA9A095897C6F6359524E4D5055"
+    "5E6874818E9AA4ABB0B2B0ABA3998E8175695E56514E4F5259626D7985919CA5"
+    "ACB0B1AEA9A2988C8074695F57514F4F5359616B77838F99A3AAAEB0AFABA49B"
+    "91857A6E645B55515051565C65707B86929CA4AAAEAFADA9A29A8F84796E645C"
+    "56525152565C646E79848F99A1A8ACAEADAAA49D94897F746A615A5552525458"
+    "5F68717C86909AA2A8ACADACA9A39C93897F756B625B56535254585E666F7983"
+    "8D969EA5A9ACACAAA69F988F857B7168615A565454565A6068707A848D969EA4"
+    "A8ABABA9A5A09890877D746B635D58555456595E656D757F889199A0A5A8AAAA"
+    "A7A39D968E857B736A635D595655575A5F656D757E878F979EA3A7A9A9A7A49F"
+    "9890887F776F67615C585757595C61686F77808890989EA3A6A8A8A6A39E9890"
+    "8880787069635D5A5858595C60666D747C848C949A9FA4A6A7A6A4A09B958E86"
+    "7E776F68635E5B59595A5D61676D747C838B92989EA2A4A6A6A4A19C97908982"
+    "7A736C66615D5B5A5A5C5F63696F767D858C92989DA1A3A5A4A3A09C97918A83"
+    "7C756E68635F5D5B5B5C5F62676D737A81878E94999EA1A3A4A3A19E9A958F89"
+    "827C756F6964615E5C5C5D5F62676C72787E858B91979B9FA1A2A2A19F9C9792"
+    "8D86807A746E6964615F5D5D5E6064686C72787E848A9095999D9FA1A1A19F9C"
+    "98948F89837D77716C6864615F5E5F606265696E73797F858A9094989C9EA0A0"
+    "9F9E9B98948F8A847F79746F6A6663616060606264686C71767B80868B909498"
+    "9B9D9E9F9E9D9A97938F8A85807A75706C6865636161616264676B6F73787D83"
+    "888C9195989B9C9D9D9D9B9996928E8985807B76716D6A67646362626365676A"
+    "6E72777B80858A8E9295989A9B9C9C9B999794918D88847F7A76726E6B686664"
+    "64646466686B6E72767A7F83878C8F9396989A9B9B9A999795928F8B87837E7A"
+    "76726F6C69676665656667696B6E7275797D82868A8D90939698999999999795"
+    "93908D8986827E7A76726F6C6A6867666667686A6C6F7275797D8084888B8E91"
+    "949697989898979593918E8B8884807D797673706D6B6968686868696B6D6F72"
+    "75787C7F83868A8D8F929495969796969593918F8C898683807C797673706E6C"
+    "6B6A69696A6B6C6E707275787B7F8285888B8D90929394959595949391908D8B"
+    "8885827F7C797674716F6D6C6B6B6B6B6C6D6F717375787B7E818486898B8E8F"
+    "9192939393939291908E8C898784817F7C79777472706F6E6D6C6C6D6D6E7071"
+    "7375787A7D7F828587898C8D8F909192929291918F8E8C8A888683817F7C7A77"
+    "757372706F6E6E6E6E6F6F71727475787A7C7E81838587898B8D8E8F90909090"
+    "908F8E8D8B89878583817F7D7A78777573727170706F7070717173747677797B"
+    "7D7F81838587898A8C8D8E8E8F8F8F8E8D8C8B8A88878583817F7D7B7A787675"
+    "74737271717171727273747677797A7C7E808283858788898A8B8C8D8D8D8D8D"
+    "8C8B8A898886858382807E7D7B79787776757473737373737474757677787A7B"
+    "7D7E80818384868788898A8A8B8B8B8B8B8B8A89888786858382817F7E7C7B7A"
+    "797877767575757575757576777778797B7C7D7E808182838486878788898989"
+    "8A8A8989898887868685838281807F7E7D7C7B7A797877777776767677777778"
+    "79797A7B7C7D7E7F808182838485868687878888888888878786868584848382"
+    "81807F7E7D7C7C7B7A7A797978787878787979797A7A7B7C7C7D7E7F80808182"
+    "83838484858586868686868685858584848383828181807F7F7E7D7D7C7C7B7B"
+    "7B7A7A7A7A7A7A7A7B7B7B7C7C7D7D7E7F7F8080818182828383838484848484"
+    "84848483838383828281818080807F7F7E7E7D7D7D7D7C7C7C7C7C7C7C7C7C7C"
+    "7D7D7D7E7E7E7F7F7F8080808181818182828282828282828282828281818181"
+    "81808080807F7F7F7F7F7E7E7E7E7E7E7E7E7E7E7E7E7E7E7E7E7F7F7F7F7F7F"
+    "7F7F808080808080808080808080808080808080808080808080808080807F7F", 'samples),
+    samplingRate: 22026.43,
+    dataType: 1,
+    compressionType: 0
+});
+
+DefConst('kRgBoom, {
+    sndFrameType: 'simpleSound,
+    samples: MakeBinaryFromHex(
+    "725A6A4C5550353E242A14080C321F162D58625E8663817159413A5A4754635D"
+    "65482E223B3E38474A425F71606A6E8C9B88AA898295797958697F849F8E9A9E"
+    "A099AFC9BFC39BA6ACCBD9BFAFB58C886F553A564036375A40444F7189A28E86"
+    "7B97B5967C69595C67593A3D3B486F7F8088947290A2B8C7B6A988906F524332"
+    "301A0E0E0E0E0E1127191316190E315D5F624833312A4B3A214C54414B303C65"
+    "828F7D745E75798D7F6C84A5B9C8D5DBBDB7A6816055495D817D9BBAD2BFA48D"
+    "76636F8DA29DA4B4919AB3C0CABFA1B1A0B0CBBBADC6CDAD8E7491A4889DBABE"
+    "ACAA8C698C9594AFA5B9C8AC9685737A6B6852736B6A728F88A39F9D9B787561"
+    "435E4C51656C63686E83696F61556D6F7588A29A9F9B99A29B9A95B0B7C9DEC3"
+    "BED4E0BD9C9576664D5F75917887917791AE96B1A49FBBCAABA19E907A6F7F60"
+    "67664A46555B43697F9E8071556C604B4D6D84745F7E838F735869674E707B8F"
+    "728B6D8783787D98866E72634D3E2920201F3B363F32321D1A1A243228315642"
+    "5D5D617A747683A193A5AEB1A59778624A60544431506D7A6D5F5659484B4367"
+    "87897896877E5F5B5E6253593F38272C1C1C1D1D1D2A435467817A709078878F"
+    "71879EA2ADBA9D9B98A9B7C4C1D1D2D4BA967D755E777B838B94917185939191"
+    "987B8A7A6156695A6D8C8A82808B9A9EA3856F62756A7155403A4D5E6D636768"
+    "69557161819B7B798DA79F8E7B968286707490788C8BA0A894A9A3836568685F"
+    "4E4B4661485D75607D89A090867F9C9E928C7D6350695F7C6E63675855758C9D"
+    "A1B4C7C2C6A4ADA5AFB19F819A817F766C7C98878F82857E6B5A4E6B6E607B97"
+    "927B6A5652403934415E706D6B6E6A634E4768565B677E6E6459585A788C9F81"
+    "67758D8A8D706C8697A8BDA88D797B859DA6A9B3AAA88A98869DA1927C6E7884"
+    "6E585F676458624B474B6B758B88796C8792856A6D787569758D7D645E5E6C5E"
+    "728181718C8091817281768F8D7B6D6A768F7A756783705A4748647C88A2B5A5"
+    "90A5AE8F968D857B6A524C4B69587567627789846C6D6881716C836A687B8970"
+    "5A47645B6C837A6F898E808B80745C6E858BA18476768FA49A8A85849A86959F"
+    "ABB4B3A4978D9A817180735E4A54506E849C8D766366747267656F7987979D86"
+    "97898C848F7E72665870766E6B868678888FA58D8A99A7B7998C776983879B92"
+    "A29B8C98AB92959887806E6259636E614D4A5A4F4B4359604E41434D5A4A4051"
+    "534D4A67606763637891887884755F7674847F928E7C656B7489747B76776760"
+    "647C6A6C7D938370879D9980958D9EA0AC96A1908999A592827D7E79685F6D82"
+    "6C727F6A7C6B72767D747277757E7B79646C6E647482807171615355484C5243"
+    "504355676A585D5C7565799099A492A6A1B2BFA8B0BEA297A08D9D8F9C888799"
+    "897D7E7662574D677285768472757C76888A8C9C879C9E96A092A6A49AA29C8A"
+    "937D8B7F859A9B9F937A665A6364687C6C636D5A49493E403B47524A565A4F68"
+    "5F5448546A79756C59646A66706F848E81927C7E7A6F5E6E5B62796A60686B74"
+    "83746E67576C7B846F808A87918C7F6F655553636F7F887D807D8A897E849789"
+    "9780766C798C958B9A8F8293969C9FAFA8B1B4BCB2B5B2A493968293826E6075"
+    "70635346555F6B77676D6A79879682919FAE9889786677858A96988D7B6B786D"
+    "686857524F5E5C59717382877371707D7780827686758375635A697F6B6D6F7D"
+    "71726E7D74877D727C7C6D7566747D898D85817D8C7A8A766C65787975857A79"
+    "7B868F938A827583899182808A8C7C7B8A7F736D7785776B6461655C59526A75"
+    "677C6D6B808B928E8085766C6A5B5C6B75767C7B6E74727D8C888A928D818996"
+    "9EA1AAACACA5999B89858E95978B878488848A988A8E96908D9D89897C869594"
+    "8385868D8C8F9997919F91958F9686978F7D75736363646E6B655F6B7D7F7581"
+    "7D736774808583857B8C8589939C978D8D7F8A8490868178766C5D69645F5C5F"
+    "6169716E7F8C7B87949B8B9597847284887F7167606E6B61737E7382858E929D"
+    "A4AB9B9E9CA19AA4A2968A7C7D6E6F65686B6F7D6D7A7A7D828E88849382878A"
+    "797E84928A9996939E8B90928B958E8C8B93878481828D848E8A8880808F939A"
+    "9189818488907F869291817A6B6374797F88949597989B9B9D91949096877C6E"
+    "79878B858F96958B83807B797E8C7C7F7166737785837371768593908B7D8279"
+    "6F625661596C6271675B66616C655A67717D85777C83818E85939785767B8678"
+    "737C727F7E716F73737A707B777C817E7B849197968D7F8D919991929EA4A399"
+    "939D959898A1A69B89817E818A94848D959D9C929A9FA1A99F908F968B909B90"
+    "919491867E868D8A7D868D84869099979393887E757C797C797A716677756B71"
+    "7B72767375695F707C7C7F78817E8B9198A297877E756B61667474828D7F827F"
+    "74827B7E828E918C897E8B978D7F7875818C94858C90929D8D828993968E8E93"
+    "87817A71726B6760695E68635A6A65747F897F7D7380898B88838B898B81796E"
+    "7679707C76756D6A75726B6D6B786F7D727E827B7B76716B6A798690847E887C"
+    "827D897C847F766B767871717D7679716B747B746B63696C68646A727B7E776D"
+    "75747B707A778089887B85848D857D858179777A6F7172746C747D8681868288"
+    "7C86908E8C8B8B7E89827A716D776D656D6860666B6E756D787E736C6E706D66"
+    "676268736C7078717A8582808787848D928C85807F8A8F979BA09290989F9691"
+    "928D8C817F7F756E7A818B8C92989E90918A8C86868F8F8887858E8883857C7F"
+    "89888281817A726C6A6A686660656F74767B757B7A7C7F7E7A76717372756C6B"
+    "76717475727E7A8079717A7A71717178716D787E777573787C8389898C909390"
+    "94969C9196898E8E8C94938F939897928F8C8F898686837F858B8A87807C7578"
+    "7B737D7A81889088868D82787B7B848988918F8E908B8788848C8E8D84817F80"
+    "8188908E8B8C948F8D9289858D9290868D8F939A9E998F8A8988817B7E807D87"
+    "887F7D837F8279767E7F827D7D7E7A7D7E8788857E787D76706C6F777A807870"
+    "77757A7873706B75777676756E777A8381837E767F8581888D88888F8D948D89"
+    "8C858188868B857F7C77807D7E78797877716C7473706D6B69646A6A676D6968"
+    "706C6D757B76757A78817C84837E7E787C7980817F7B7D79807A7A7C787E7C7F"
+    "807D7C757179777A75777677756F6E6C686F6D6E767C8288817D767A7D7B7A7D"
+    "817D8280827D777E82857D77726F6E6F6A696E6B73767A77777B7972797E7B75"
+    "7B7D77747076737A7F797C7B7F84807A828086888B8E8E8C848684848A83867F"
+    "82868282898989847D7C7B777572767A777476767D7C797F7A7C7A7F80837E81"
+    "82818589827F7D797472707575717172726F6B6A717671767E7F7A7A7A767872"
+    "7A7C7E8486827E7974797E7C787B80858084888A8681858280817F83807A7B7D"
+    "8284898D8B8A8481827C7F7B7B817C7777747873797E82817E80807F7D7D7F83"
+    "8882807F807E7A7675767D82868B8F8F90898A8A86868B898A868488817D807F"
+    "7A7D7C7D7C7D7E7D79767C7D797E7B7778767779777975767975757173787A7D"
+    "807C81847F83817D82838581847E7C7B7678767578797E7F8383878A85878587"
+    "888A858385898A84858080837F8385827E7E81827E79767A7879787B7A777C7D"
+    "7F8286817F7B7C80837E7B7F817F7F7C807F82837F7D7B7F807B7978797A7A79"
+    "75777773747A7774777675767577787E827E7E8184868787858285878A8B8889"
+    "8A8989868684807E7D8281807D7B7B787579797A7B7A7875747477797D7C8081"
+    "7D7B7C817F828184807F83807E7A78777A787877797C7E7C7E82837F8184827F"
+    "7D7D818285828082838283817D7D7A7B7B7B7C7B7B787C7D817E7F807F7C7A78"
+    "7B787B7B7C7D7E7F807F817F80828482848785838386827E7E80828084818380"
+    "7C7A77787A787C7C7A787B7E7C797C7B7E7F807F81807F827F817D7F7E817E7E"
+    "7E81848482807E7E7C7B7D7E7D817F7F7D808280828482808083808182818183"
+    "818382838583848785817F827E817F807E7C7D7B7B7E7F8284817F81827F7F7D"
+    "7D7B797D7C7F7C7D7B7B7A7C7A7C7D7B7A7B7E7D7C7F8182817F7E7B797A7A7B"
+    "7B797B7C7D7D7F818384838181838281807E817E7F818080807E7D7B7E7F817F"
+    "807F80807F817F808281828482828382838282828381828280817F8181828281"
+    "807E8080808082807F8080808283848281828381807E7D7D7E7E7E7D7D7F8080"
+    "808182808180807F7E7E7E7C7B7C7B7A7B7B7B7A7C7B7C7E7D7D7E7F7F7D7D7D"
+    "7E7D7D7E7F7F7F7F817F81828181817F807F7F7F818280808080818080818181"
+    "81828282828080818182807F7E7F7E7D7E7E7D7E7F7F7D7E7E7F808182818080"
+    "7E807F7F7E7E7F7F7F7F7E7D7F8081807F7E7E7E7E7E7F7E7F7E80807F7E7E7E"
+    "7F7E7E7F7E7F8080808181828080807F807F7F7E808080808181807F807F8080"
+    "7F7E7F8080807F8081807F7F7E7F7F7E7F7E7F7E7F7F807F8081807F7F7F7F7F"
+    "7E7E7F7F7F7E7F7F8081818181808180818080818181807F7F7F8080807F8080"
+    "80818180807F7F7F7F807F7E7F7E7E7F7F7F7E7F7E7E7E7E7E7E7F7E7E7F7F7F"
+    "80807F7F7F7F7F7F7E7F7E7E7F7E7E7E7E7E7D7E7E7F7E7F7F80808080807F7F"
+    "7F7F7F7E7F7F7F7F7F7F807F7F7F807F7F808080808080808080807F7F7F807F"
+    "7F7F7F7E7E7F8080808080808080808080808080808080808080808081818181"
+    "8181818181818181818081818080808080808080808080808080808080808080"
+    "8080808080807F7F7F7F7F7F7F7F7F7F7F7F7F7F7F7F7F807F7F7F7F7F7F7F7F"
+    "7F7F80808080808080808080807F7F807F80807F7F7F80807F80808080808080"
+    "8080808080808080808080808080808080808080808080808080807F7F80807F"
+    "8080807F808080808080808080808080808080808080807F7F7F7F7F7F807F7F"
+    "807F7F7F7F7F7F7F7F7F7F7F7F808080", 'samples),
+    samplingRate: 22026.43,
+    dataType: 1,
+    compressionType: 0
+});
+
+DefConst('kRgHelpPages, [
+    "Destroy every Skarn before time runs out.\n\nTap a cell on the map to choose it. Tap it again to fly there.\n\nTap a sector on the chart to see what a jump costs. Tap it again to go.\n\nTo attack, tap a Skarn, then Beams or Torpedo.",
+    "Next to an outpost, tap Dock to refill everything and repair faster.\n\nRest passes time for repairs. Drone scans the chosen part of the chart.\n\nMore has stealth, mining, burning ore for energy, venting the core and calling for help.",
+    "On the chart:\nNumber: Skarn when last scanned\nBlack square: outpost\nFramed square: outpost under attack\nCircle: world\nGray: not scanned yet\nBlack: destroyed by a nova\nThick frame: you are here"
+]);
+
+DefConst('kRgAboutText,
+    "Version " & kRgVersion & "\n(C) 2026 - Marisa Giancarla\ninfo@newtoncity.org\nhttps://newtoncity.org");
+
+// ---------------------------------------------------------------------
+//  Child view templates
+// ---------------------------------------------------------------------
+
+DefConst('kRgText, {
+    _proto: protoStaticText,
+    text: "",
+    viewFont: ROM_fontSystem9,
+    viewJustify: vjLeftH,
+    boxKey: 'status,
+    viewSetupFormScript: func() self.viewBounds := rgBase:Layout().(self.boxKey),
+    viewSetupDoneScript: func() rgBase.views.(self.boxKey) := self
+});
+DefConst('kRgStatusView, {_proto: kRgText, boxKey: 'status,
+    viewFont: ROM_fontSystem10Bold, viewJustify: vjCenterH + oneLineOnly});
+DefConst('kRgEnergyView, {_proto: kRgText, boxKey: 'energyT, text: "Energy"});
+DefConst('kRgShieldView, {_proto: kRgText, boxKey: 'shieldT, text: "Shields"});
+DefConst('kRgInfoView,   {_proto: kRgText, boxKey: 'info});
+DefConst('kRgLogView,    {_proto: kRgText, boxKey: 'logBox});
+
+DefConst('kRgCanvas, {
+    viewClass: clView,
+    viewFlags: vVisible + vClickable,
+    viewFormat: vfNone,
+    boxKey: 'board,
+    viewSetupFormScript: func() self.viewBounds := rgBase:Layout().(self.boxKey),
+    viewSetupDoneScript: func() rgBase.views.(self.boxKey) := self,
+    viewDrawScript: func() rgBase:DrawCanvas(self, self.boxKey),
+    viewClickScript: func(unit)
+    begin
+        rgBase:CanvasTap(self, self.boxKey, GetPoint(firstX, unit), GetPoint(firstY, unit));
+        true;
+    end
+});
+DefConst('kRgBoardView,   {_proto: kRgCanvas, boxKey: 'board});
+DefConst('kRgChartView,   {_proto: kRgCanvas, boxKey: 'chart});
+DefConst('kRgEnergyBar,   {_proto: kRgCanvas, boxKey: 'energyBar});
+DefConst('kRgShieldBar,   {_proto: kRgCanvas, boxKey: 'shieldBar});
+
+// The ten command buttons
+DefConst('kRgButton, {
+    _proto: protoTextButton,
+    text: "",
+    slot: 0,
+    cmd: nil,
+    viewSetupFormScript: func() self.viewBounds := rgBase:Layout().btns[self.slot],
+    viewSetupDoneScript: func() rgBase.views.(self.cmd) := self,
+    buttonClickScript: func() rgBase:Command(self.cmd, self)
+});
+DefConst('kRgBtn0, {_proto: kRgButton, slot: 0, cmd: 'beams, text: "Beams"});
+DefConst('kRgBtn1, {_proto: kRgButton, slot: 1, cmd: 'torp, text: "Torpedo"});
+DefConst('kRgBtn2, {_proto: kRgButton, slot: 2, cmd: 'shields, text: "Shields"});
+DefConst('kRgBtn3, {_proto: kRgButton, slot: 3, cmd: 'jump, text: "Jump"});
+DefConst('kRgBtn4, {_proto: kRgButton, slot: 4, cmd: 'speed, text: "Speed 5"});
+DefConst('kRgBtn5, {_proto: kRgButton, slot: 5, cmd: 'dock, text: "Dock"});
+DefConst('kRgBtn6, {_proto: kRgButton, slot: 6, cmd: 'rest, text: "Rest"});
+DefConst('kRgBtn7, {_proto: kRgButton, slot: 7, cmd: 'drone, text: "Drone"});
+DefConst('kRgBtn8, {_proto: kRgButton, slot: 8, cmd: 'damage, text: "Damage"});
+DefConst('kRgBtn9, {_proto: kRgButton, slot: 9, cmd: 'more, text: "More..."});
+DefConst('kRgBtn10, {_proto: kRgButton, slot: 10, cmd: 'newGame, text: "New"});
+DefConst('kRgBtn11, {_proto: kRgButton, slot: 11, cmd: 'best, text: "Best scores"});
+
+// The standard "i" button in the lower left corner
+DefConst('kRgInfoButton, {
+    _proto: protoInfoButton,
+    viewFlags: vVisible + vClickable,
+    viewJustify: vjCenterH + vjCenterV,
+    viewSetupFormScript: func()
+    begin
+        local vb, w, h;
+        inherited:?viewSetupFormScript();   // let the proto set up its icon
+        vb := self.viewBounds;
+        w := vb.right - vb.left;
+        h := vb.bottom - vb.top;
+        if w <= 0 or h <= 0 then
+        begin
+            w := 18;
+            h := 16;
+        end;
+        self.viewBounds := RelBounds(6, rgBase:Layout().btnTop + (16 - h) div 2, w, h);
+    end,
+    DoInfoAbout: func() rgBase:ShowPages("NewtonRanger", [kRgAboutText]),
+    DoInfoHelp: func() rgBase:ShowPages("How to play", kRgHelpPages),
+    DoInfoPrefs: func() rgBase:ShowPrefs()
+});
+
+DefConst('kRgCloseBox, {
+    _proto: protoCloseBox,
+    viewJustify: vjParentRightH + vjParentBottomV,
+    viewBounds: {left: -22, top: -24, right: -6, bottom: -6},
+    buttonClickScript: func() rgBase:Close()
+});
+
+// A window for help and reports.  The Newton's own alert box cuts off
+// anything longer than about eight lines.
+DefConst('kRgTextSlip, {
+    _proto: protoFloatNGo,
+    viewJustify: vjParentCenterH + vjParentCenterV,
+    viewBounds: {left: 0, top: 0, right: 270, bottom: 226},
+    viewQuitScript: func()
+    begin
+        rgBase.gTextSlip := nil;
+        rgBase.gPageView := nil;
+        inherited:?viewQuitScript();
+    end,
+    stepChildren: [
+        {_proto: protoStaticText, text: "",
+         viewFont: ROM_fontSystem10Bold,
+         viewBounds: {left: 10, top: 8, right: 260, bottom: 24},
+         viewSetupFormScript: func() self.text := rgBase.gSlipTitle},
+        {_proto: protoStaticText, text: "",
+         viewFont: ROM_fontSystem9,
+         viewJustify: vjLeftH,
+         viewBounds: {left: 10, top: 28, right: 260, bottom: 196},
+         viewSetupFormScript: func() self.text := rgBase.gPages[0],
+         viewSetupDoneScript: func() rgBase.gPageView := self},
+        {_proto: protoTextButton, text: "OK",
+         viewBounds: {left: 10, top: 202, right: 60, bottom: 218},
+         viewSetupFormScript: func() self.text := rgBase:PageButton(),
+         buttonClickScript: func() rgBase:NextPage(self)}
+    ]
+});
+
+DefConst('kRgPrefsSlip, {
+    _proto: protoFloatNGo,
+    viewJustify: vjParentCenterH + vjParentCenterV,
+    viewBounds: {left: 0, top: 0, right: 200, bottom: 76},
+    viewQuitScript: func()
+    begin
+        rgBase:PrefsApply();
+        rgBase.gPrefsSlip := nil;
+        inherited:?viewQuitScript();
+    end,
+    stepChildren: [
+        {_proto: protoStaticText, text: "NewtonRanger preferences",
+         viewFont: ROM_fontSystem10Bold,
+         viewBounds: {left: 8, top: 6, right: 190, bottom: 20}},
+        {_proto: protoCheckBox, text: "Sound",
+         viewBounds: {left: 8, top: 26, right: 180, bottom: 42},
+         viewSetupFormScript: func()
+         begin
+             self.viewValue := not rgBase.gSoundOff;
+             inherited:?viewSetupFormScript();
+         end,
+         viewSetupDoneScript: func()
+         begin
+             inherited:?viewSetupDoneScript();
+             rgBase.gSoundBox := self;
+         end},
+        {_proto: protoTextButton, text: "OK",
+         viewBounds: {left: 8, top: 50, right: 48, bottom: 66},
+         buttonClickScript: func() if rgBase.gPrefsSlip then rgBase.gPrefsSlip:Close()}
+    ]
+});
+
+// ---------------------------------------------------------------------
+//  Base (application) view: all game state and logic lives here.
+//  Children always call rgBase:Method() so that self is the base view.
+//
+//  gS is the whole game, saved in the app's preferences entry:
+//    foes, fort, world, suns, dead, known   one entry per sector (64)
+//        world: 0 none, 1 not surveyed, 2 no ore, 3 ore, 4 mined out
+//        known: nil, or the number of Skarn when last scanned
+//    lords   the sectors where the Warlords are
+//    map     the 81 cells of this sector;  here: its Skarn {k, x, y, hp}
+//  Sectors are numbered 0..63 and cells 0..80, row by row.
+// ---------------------------------------------------------------------
+
+DefConst('kRgBase, {
+    viewClass: clView,
+    viewFlags: vApplication + vVisible + vClickable,
+    viewFormat: vfFillWhite + vfFrameBlack + vfPen(2),
+    viewJustify: 0,
+    viewBounds: {left: 0, top: 0, right: 240, bottom: 320},
+    ReorientToScreen: ROM_DefRotateFunc,
+
+    stepChildren: [kRgStatusView, kRgBoardView, kRgEnergyView, kRgEnergyBar,
+                   kRgShieldView, kRgShieldBar, kRgInfoView, kRgChartView, kRgLogView,
+                   kRgBtn0, kRgBtn1, kRgBtn2, kRgBtn3, kRgBtn4,
+                   kRgBtn5, kRgBtn6, kRgBtn7, kRgBtn8, kRgBtn9,
+                   kRgInfoButton, kRgBtn10, kRgBtn11, kRgCloseBox],
+
+    // ---------------- view lifecycle ----------------
+
+    viewSetupFormScript: func()
+    begin
+        local b := GetAppParams();
+        self.rgBase := self;
+        self.views := Clone({});
+        self.gFx := Array(0, nil);
+        self.gSel := nil;
+        self.gChartSel := nil;
+        self.viewBounds := RelBounds(b.appAreaLeft, b.appAreaTop,
+                                     b.appAreaWidth, b.appAreaHeight);
+        if not self.gLog then
+        begin
+            self.gLog := Array(0, nil);
+            :LoadPrefs();
+        end;
+    end,
+
+    // Changing child views while the app is still opening makes the Newton
+    // skip its first full drawing, so that waits until just afterwards.
+    viewSetupDoneScript: func()
+    begin
+        AddDelayedSend(self, 'FirstPaint, [], 50);
+        nil;
+    end,
+
+    FirstPaint: func()
+    begin
+        if not self.views or not self.views.status then return nil;
+        :UpdateUI();
+        :ShowLogLines();
+        :Dirty();
+    end,
+
+    // paint the background and frame ourselves, so nothing behind shows
+    viewDrawScript: func()
+    begin
+        local b := :LocalBox();
+        :DrawShape(MakeRect(b.left, b.top, b.right, b.bottom), kRgFrameStyle);
+    end,
+
+    viewQuitScript: func()
+    begin
+        if self.gPrefsSlip then self.gPrefsSlip:Close();
+        if self.gTextSlip then self.gTextSlip:Close();
+        :SavePrefs();
+        self.views := nil;
+    end,
+
+    // All positions.  Upright: map and status above, chart and log below.
+    // Sideways: the map is on the left, everything else on the right.
+    Layout: func()
+    begin
+        local vb := self.viewBounds;
+        local w := vb.right - vb.left;
+        local h := vb.bottom - vb.top;
+        local btnTop := h - 24;
+        local btns := Array(12, nil);
+        local x, y, bw, sw;
+        if w > h then
+        begin
+            x := 214;
+            bw := (w - x - 6) div 5;
+            for i := 0 to 9 do
+                btns[i] := RelBounds(x + (i mod 5) * bw, 204 + (i div 5) * 20, bw - 3, 16);
+            btns[10] := RelBounds(28, btnTop, 40, 16);
+            btns[11] := RelBounds(72, btnTop, 70, 16);
+            y := w - 164;
+            sw := y - x - 4;
+            return {btnTop: btnTop, btns: btns,
+                    status: RelBounds(4, 4, w - 8, 15),
+                    board: RelBounds(6, 22, 202, 202),
+                    energyT: RelBounds(x, 22, sw, 13), energyBar: RelBounds(x, 35, sw, 7),
+                    shieldT: RelBounds(x, 44, sw, 13), shieldBar: RelBounds(x, 57, sw, 7),
+                    info: RelBounds(x, 67, sw, 73),
+                    chart: RelBounds(y, 22, 156, 116),
+                    logBox: RelBounds(x, 144, w - x - 6, 56)};
+        end;
+        bw := (w - 9) div 5;
+        for i := 0 to 9 do
+            btns[i] := RelBounds(6 + (i mod 5) * bw, 230 + (i div 5) * 20, bw - 3, 16);
+        btns[10] := RelBounds(28, btnTop, 40, 16);
+        btns[11] := RelBounds(72, btnTop, 70, 16);
+        x := 214;
+        sw := w - x - 6;
+        return {btnTop: btnTop, btns: btns,
+                status: RelBounds(4, 5, w - 8, 15),
+                board: RelBounds(6, 23, 202, 202),
+                energyT: RelBounds(x, 23, sw, 13), energyBar: RelBounds(x, 36, sw, 7),
+                shieldT: RelBounds(x, 46, sw, 13), shieldBar: RelBounds(x, 59, sw, 7),
+                info: RelBounds(x, 70, sw, 156),
+                chart: RelBounds(6, 274, 156, 116),
+                logBox: RelBounds(168, 274, w - 174, Max(btnTop - 280, 13))};
+    end,
+
+    // ---------------- small helpers ----------------
+
+    // the square root, rounded down
+    ISqrt: func(n)
+    begin
+        local r := 0;
+        while (r + 1) * (r + 1) <= n do r := r + 1;
+        return r;
+    end,
+
+    // distance in tenths
+    Dist10: func(dx, dy) :ISqrt(100 * (dx * dx + dy * dy)),
+
+    Chance: func(percent) Random(1, 100) <= percent,
+
+    // 257 -> "2.5"
+    Days: func(h) h div 100 & "." & (h mod 100) div 10,
+
+    // sector 0..63 -> "3-5" (column, then row)
+    SecName: func(sec) (sec mod 8) + 1 & "-" & (sec div 8) + 1,
+
+    Alert: func(txt) :ShowPages("NewtonRanger", [txt]),
+
+    ShowPages: func(title, pages)
+    begin
+        local slip;
+        if not self.views then return nil;           // the app has closed
+        if self.gTextSlip then self.gTextSlip:Close();
+        self.gSlipTitle := title;
+        self.gPages := pages;
+        self.gPageNo := 0;
+        slip := BuildContext(kRgTextSlip);
+        slip.rgBase := self;
+        slip:Open();
+        self.gTextSlip := slip;
+        nil;
+    end,
+
+    PageButton: func()
+    begin
+        if self.gPageNo < Length(self.gPages) - 1 then return "Next";
+        return "OK";
+    end,
+
+    NextPage: func(btn)
+    begin
+        if self.gPageNo >= Length(self.gPages) - 1 then
+        begin
+            if self.gTextSlip then self.gTextSlip:Close();
+            return nil;
+        end;
+        self.gPageNo := self.gPageNo + 1;
+        if self.gPageView then SetValue(self.gPageView, 'text, self.gPages[self.gPageNo]);
+        SetValue(btn, 'text, :PageButton());
+    end,
+
+    Live: func() self.gS and not self.gS.over,
+
+    CellAt: func(x, y) self.gS.map[(y - 1) * 9 + x - 1],
+
+    PutCell: func(x, y, k) self.gS.map[(y - 1) * 9 + x - 1] := k,
+
+    FreeCell: func()
+    begin
+        local c;
+        repeat c := Random(0, 80) until self.gS.map[c] = kRgEmpty;
+        return c;
+    end,
+
+    // put something in a random empty cell and return [x, y]
+    DropIn: func(k)
+    begin
+        local c := :FreeCell();
+        self.gS.map[c] := k;
+        return [c mod 9 + 1, c div 9 + 1];
+    end,
+
+    FoeAt: func(x, y)
+    begin
+        foreach f in self.gS.here do
+            if f.x = x and f.y = y then return f;
+        return nil;
+    end,
+
+    // nil when it works
+    Broken: func(sys) self.gS.dmg[sys] > 0,
+
+    NextTo: func(x, y) Abs(x - self.gS.x) <= 1 and Abs(y - self.gS.y) <= 1,
+
+    // the first cell next to the ship holding k, or nil
+    Beside: func(k)
+    begin
+        local s := self.gS;
+        for y := Max(1, s.y - 1) to Min(9, s.y + 1) do
+            for x := Max(1, s.x - 1) to Min(9, s.x + 1) do
+                if :CellAt(x, y) = k then return [x, y];
+        return nil;
+    end,
+
+    HasLord: func(sec)
+    begin
+        foreach q in self.gS.lords do if q = sec then return true;
+        return nil;
+    end,
+
+    // The cells on a straight line from x, y through tx, ty and on to the
+    // edge.  Each step may drift sideways by up to "drift" hundredths.
+    Trace: func(x, y, tx, ty, drift)
+    begin
+        local out := Array(0, nil);
+        local dx := tx - x;
+        local dy := ty - y;
+        local n := Max(Abs(dx), Abs(dy));
+        local px := x * 100 + 50;
+        local py := y * 100 + 50;
+        local cx, cy;
+        if n = 0 then return out;
+        dx := dx * 100 div n;
+        dy := dy * 100 div n;
+        if drift > 0 then drift := Random(-drift, drift);
+        if Abs(dx) >= Abs(dy) then dy := dy + drift else dx := dx + drift;
+        for i := 1 to 9 do
+        begin
+            px := px + dx;
+            py := py + dy;
+            cx := px div 100;
+            cy := py div 100;
+            if px < 100 or py < 100 or cx > 9 or cy > 9 then return out;
+            AddArraySlot(out, [cx, cy]);
+        end;
+        return out;
+    end,
+
+    AddFx: func(kind, x, y, tx, ty) AddArraySlot(self.gFx, [kind, x, y, tx, ty]),
+
+    // ---------------- a new game ----------------
+
+    StartGame: func(level, len)
+    begin
+        local days := kRgLengthDays[len];
+        local s, n, sec, k;
+        local total := days * (level + 2) div 4;
+        try SetRandomSeed(Ticks()); onexception |evt.ex| do nil;
+        s := {level: level, len: len, day: 0, endDay: days * 100, over: nil,
+              total: total, left: total, energy: kRgMaxEnergy, shield: kRgMaxShield,
+              shieldUp: nil, torps: kRgMaxTorps, drones: kRgMaxDrones, ore: 0,
+              vented: nil, dark: nil, docked: nil, speed: 5, heading: 0,
+              dmg: Array(9, 0), sec: 0, x: 5, y: 5, siege: nil, nova: nil,
+              transit: nil, stir: nil,
+              foes: Array(64, 0), fort: Array(64, 0), world: Array(64, 0),
+              suns: Array(64, 0), dead: Array(64, nil), known: Array(64, nil),
+              lords: Array(0, nil), map: Array(81, 0), here: Array(0, nil),
+              kRaid: 0, kLance: 0, kLord: 0, lostForts: 0, shotForts: 0,
+              shotWorlds: 0, calls: 0, won: nil};
+        self.gS := s;
+        self.gLog := Array(0, nil);
+        self.gSel := nil;
+        self.gChartSel := nil;
+        self.gFx := Array(0, nil);
+        for i := 0 to 63 do s.suns[i] := Random(1, 6);
+        // outposts, kept apart from each other
+        n := 4 - level div 2;
+        if len = 2 then n := n + 1;
+        while n > 0 do
+        begin
+            sec := Random(0, 63);
+            k := true;
+            for i := 0 to 63 do
+                if s.fort[i] = 1 and :Dist10(i mod 8 - sec mod 8, i div 8 - sec div 8) < 25 then
+                    k := nil;
+            if k then
+            begin
+                s.fort[sec] := 1;
+                n := n - 1;
+            end;
+        end;
+        n := 7;
+        while n > 0 do
+        begin
+            sec := Random(0, 63);
+            if s.world[sec] = 0 and s.fort[sec] = 0 then
+            begin
+                s.world[sec] := 1;
+                n := n - 1;
+            end;
+        end;
+        // Warlords, each in a sector of its own, then groups of the others
+        n := 1 + total div 12;
+        total := total - n;
+        while n > 0 do
+        begin
+            sec := Random(0, 63);
+            if s.foes[sec] = 0 and s.fort[sec] = 0 then
+            begin
+                AddArraySlot(s.lords, sec);
+                s.foes[sec] := 1;
+                n := n - 1;
+            end;
+        end;
+        while total > 0 do
+        begin
+            sec := Random(0, 63);
+            k := Min(total, Random(1, 2 + level div 2));
+            if s.fort[sec] = 0 and s.foes[sec] + k <= 6 then
+            begin
+                s.foes[sec] := s.foes[sec] + k;
+                total := total - k;
+            end;
+        end;
+        // begin somewhere quiet
+        repeat sec := Random(0, 63) until s.foes[sec] = 0;
+        :EnterSector(sec);
+        :Say("Sato: Starting orders, Captain." && s.left && "Skarn are loose in the Lantern Reach. You have"
+             && days && "days.");
+        :SavePrefs();
+        :UpdateUI();
+    end,
+
+    // lay out a sector and put the ship in it
+    EnterSector: func(sec)
+    begin
+        local s := self.gS;
+        local n := s.foes[sec];
+        local p, k, hp;
+        s.sec := sec;
+        s.docked := nil;
+        s.map := Array(81, 0);
+        s.here := Array(0, nil);
+        s.stir := nil;
+        self.gSel := nil;
+        if s.fort[sec] = 1 then :DropIn(kRgOutpost);
+        if s.world[sec] > 0 then :DropIn(kRgWorld);
+        for i := 1 to s.suns[sec] do :DropIn(kRgSun);
+        for i := 1 to Random(0, 2) do :DropIn(kRgRift);
+        for i := 1 to n do
+        begin
+            k := kRgRaider;
+            hp := 180 + 30 * s.level + Random(0, 80);
+            if :Chance(15 + 5 * s.level) then
+            begin
+                k := kRgLancer;
+                hp := 230 + 35 * s.level + Random(0, 80);
+            end;
+            if i = 1 and :HasLord(sec) then
+            begin
+                k := kRgWarlord;
+                hp := 480 + 70 * s.level + Random(0, 150);
+            end;
+            p := :DropIn(k);
+            AddArraySlot(s.here, {k: k, x: p[0], y: p[1], hp: hp, full: hp});
+        end;
+        p := :DropIn(kRgShip);
+        s.x := p[0];
+        s.y := p[1];
+        :LongScan();
+    end,
+
+    // write down what the scanners see around the ship
+    LongScan: func()
+    begin
+        local s := self.gS;
+        local cx := s.sec mod 8;
+        local cy := s.sec div 8;
+        local i;
+        s.known[s.sec] := s.foes[s.sec];
+        if :Broken(kRgLongScan) then return nil;
+        for y := Max(0, cy - 1) to Min(7, cy + 1) do
+            for x := Max(0, cx - 1) to Min(7, cx + 1) do
+            begin
+                i := y * 8 + x;
+                s.known[i] := s.foes[i];
+            end;
+    end,
+
+    // ---------------- time ----------------
+
+    // let h hundredths of a day go by
+    PassTime: func(h)
+    begin
+        local s := self.gS;
+        local fix := h;
+        s.day := s.day + h;
+        if s.docked then fix := h * 4;
+        for i := 0 to 8 do
+            if s.dmg[i] > 0 then
+            begin
+                s.dmg[i] := Max(0, s.dmg[i] - fix);
+                if s.dmg[i] = 0 then
+                begin
+                    :Say("Tolliver:" && kRgSystems[i] && "repaired.");
+                    if i = kRgLongScan or i = kRgScanner then :LongScan();
+                end;
+            end;
+        s.energy := Min(kRgMaxEnergy, s.energy + h);      // the solar panels
+        if s.dark then s.energy := s.energy - 3 * h;
+        if s.energy <= 0 then return :GameOver(nil, "The Halcyon ran out of power.");
+        if s.left > 0 and s.day >= s.endDay then
+            return :GameOver(nil, "Time ran out, and the Skarn hold the Lantern Reach.");
+        :SiegeEvents(h);
+        if not s.over then :NovaEvents(h);
+    end,
+
+    // a Warlord may attack an outpost, and destroys it if left alone
+    SiegeEvents: func(h)
+    begin
+        local s := self.gS;
+        local g := s.siege;
+        local forts, sec, i;
+        if g then
+        begin
+            if not :HasLord(g.sec) or s.fort[g.sec] = 0 then
+            begin
+                s.siege := nil;
+                if s.fort[g.sec] = 1 then :Radio("The siege at" && :SecName(g.sec) && "is over.");
+                return nil;
+            end;
+            if s.day < g.due then return nil;
+            s.siege := nil;
+            s.lostForts := s.lostForts + 1;
+            if s.sec = g.sec and not s.transit then
+            begin
+                s.docked := nil;
+                :ClearKind(kRgOutpost);
+                :Say("The outpost here has been destroyed!");
+            end
+            else :Radio("We've lost the outpost at" && :SecName(g.sec) & ".");
+            s.fort[g.sec] := 0;
+            return nil;
+        end;
+        if Length(s.lords) = 0 or Random(1, 500) > h then return nil;
+        forts := Array(0, nil);
+        for k := 0 to 63 do
+            if s.fort[k] = 1 and k <> s.sec and s.foes[k] < 8 then AddArraySlot(forts, k);
+        i := Random(0, Length(s.lords) - 1);
+        if Length(forts) = 0 or s.lords[i] = s.sec then return nil;
+        sec := forts[Random(0, Length(forts) - 1)];
+        s.foes[s.lords[i]] := s.foes[s.lords[i]] - 1;
+        s.foes[sec] := s.foes[sec] + 1;
+        s.lords[i] := sec;
+        s.siege := {sec: sec, due: s.day + Random(200, 400)};
+        if not :Broken(kRgRadio) then
+        begin
+            s.known[sec] := s.foes[sec];
+            s.stir := true;
+            :Radio("A Warlord is attacking the outpost at" && :SecName(sec) & ". It can hold for"
+                   && :Days(s.siege.due - s.day) && "days.");
+        end;
+    end,
+
+    // now and then a sun is about to burst; everyone gets a warning
+    NovaEvents: func(h)
+    begin
+        local s := self.gS;
+        local g := s.nova;
+        local n;
+        if g then
+        begin
+            if s.day < g.due then return nil;
+            s.nova := nil;
+            if g.sec = s.sec and not s.transit then
+                return :GameOver(nil, "A nova destroyed the Halcyon.");
+            n := s.foes[g.sec];
+            s.foes[g.sec] := 0;
+            s.left := s.left - n;
+            for i := Length(s.lords) - 1 to 0 by -1 do
+                if s.lords[i] = g.sec then ArrayRemoveCount(s.lords, i, 1);
+            if s.fort[g.sec] = 1 then s.lostForts := s.lostForts + 1;
+            s.fort[g.sec] := 0;
+            s.world[g.sec] := 0;
+            s.suns[g.sec] := 0;
+            s.dead[g.sec] := true;
+            s.known[g.sec] := 0;
+            if n > 0 then :Say("The nova at" && :SecName(g.sec) && "took" && n && "Skarn with it.")
+            else :Say("A nova has emptied sector" && :SecName(g.sec) & ".");
+            if s.left <= 0 then :GameOver(true, "The last Skarn died in a nova.");
+            return nil;
+        end;
+        if Random(1, 1200) > h then return nil;
+        n := Random(0, 63);
+        if s.dead[n] or s.fort[n] = 1 or s.suns[n] = 0 then return nil;
+        s.nova := {sec: n, due: s.day + 100};
+        s.stir := true;
+        :Say("Oduya: A sun in sector" && :SecName(n) && "will go nova in one day!");
+    end,
+
+    // news that only arrives while the radio works
+    Radio: func(txt)
+        if not :Broken(kRgRadio) then :Say("Sato:" && txt),
+
+    ClearKind: func(k)
+        for i := 0 to 80 do if self.gS.map[i] = k then self.gS.map[i] := kRgEmpty,
+
+    // ---------------- getting about ----------------
+
+    MoveCost: func(x, y) (:Dist10(x - self.gS.x, y - self.gS.y) * 8 + 9) div 10,
+
+    MoveTo: func(tx, ty)
+    begin
+        local s := self.gS;
+        local cost := :MoveCost(tx, ty);
+        local steps := 0;
+        local stopped, k, x, y;
+        if :Broken(kRgThrust) and not :NextTo(tx, ty) then
+            return :SetStatus("Thrusters damaged: one cell at a time.");
+        if s.energy <= cost then return :SetStatus("Not enough energy.");
+        x := s.x;
+        y := s.y;
+        s.heading := :Heading(tx - x, ty - y);
+        :PutCell(x, y, kRgEmpty);
+        foreach c in :Trace(s.x, s.y, tx, ty, 0) do
+        begin
+            if not stopped and not (s.x = tx and s.y = ty) then
+            begin
+                k := :CellAt(c[0], c[1]);
+                if k = kRgRift then return :FallIn();
+                if k <> kRgEmpty then
+                begin
+                    :Say("Oduya:" && kRgNames[k] && "in the way. Stopping short.");
+                    stopped := true;
+                end
+                else
+                begin
+                    s.x := c[0];
+                    s.y := c[1];
+                    steps := steps + 1;
+                end;
+            end;
+        end;
+        :PutCell(s.x, s.y, kRgShip);
+        self.gSel := nil;
+        if steps = 0 then return :UpdateUI();        // went nowhere: no charge
+        s.docked := nil;
+        s.energy := s.energy - (:Dist10(s.x - x, s.y - y) * 8 + 9) div 10;
+        :PassTime(2 + 3 * steps);
+        :EndTurn();
+    end,
+
+    // 0..7, clockwise from up
+    Heading: func(dx, dy)
+    begin
+        if Abs(dx) > 2 * Abs(dy) then
+        begin
+            if dx > 0 then return 2;
+            return 6;
+        end;
+        if Abs(dy) > 2 * Abs(dx) then
+        begin
+            if dy < 0 then return 0;
+            return 4;
+        end;
+        if dx > 0 then
+        begin
+            if dy < 0 then return 1;
+            return 3;
+        end;
+        if dy < 0 then return 7;
+        return 5;
+    end,
+
+    // a rift throws the ship to some other sector and shakes it up
+    FallIn: func()
+    begin
+        local s := self.gS;
+        :Say("The rift swallows the Halcyon and spits it out somewhere else!");
+        s.energy := s.energy - Random(150, 350);
+        :Damage(Random(0, 8), Random(50, 150));
+        :EnterSector(:OpenSector());
+        :PassTime(20);
+        :Say("Oduya: We're in sector" && :SecName(s.sec) & ".");
+        self.gChartSel := nil;
+        :UpdateUI();
+    end,
+
+    OpenSector: func()
+    begin
+        local sec;
+        repeat sec := Random(0, 63)
+        until sec <> self.gS.sec and not self.gS.dead[sec];
+        return sec;
+    end,
+
+    TopSpeed: func()
+    begin
+        if :Broken(kRgDrive) then return 2;
+        return 8;
+    end,
+
+    JumpDist: func(sec)
+        :Dist10(sec mod 8 - self.gS.sec mod 8, sec div 8 - self.gS.sec div 8),
+
+    JumpTime: func(sec)
+    begin
+        local v := Min(self.gS.speed, :TopSpeed());
+        return Max(1, :JumpDist(sec) * 50 div (v * v));
+    end,
+
+    // flying with the shields up costs half as much again
+    JumpCost: func(sec)
+    begin
+        local v := Min(self.gS.speed, :TopSpeed());
+        local cost := :JumpDist(sec) * v * v * v div 10 + 20;
+        if self.gS.shieldUp then cost := cost * 3 div 2;
+        return cost;
+    end,
+
+    Jump: func(sec)
+    begin
+        local s := self.gS;
+        local cost, from, trap;
+        if sec = nil then return :SetStatus("Tap a sector on the chart first.");
+        if sec = s.sec then return :SetStatus("You're already there.");
+        if s.dead[sec] then return :SetStatus("Nothing is left of that sector.");
+        cost := :JumpCost(sec);
+        if s.energy <= cost then
+            return :SetStatus("That needs" && cost && "energy. Try a lower speed.");
+        s.docked := nil;
+        s.energy := s.energy - cost;
+        from := :JumpDist(sec);
+        s.transit := true;
+        :PassTime(:JumpTime(sec));
+        s.transit := nil;
+        if s.over then return :UpdateUI();
+        if s.dead[sec] then
+        begin
+            :Say("Oduya: The nova! Turning back.");
+            sec := s.sec;
+            if s.dead[sec] then sec := :OpenSector();
+        end;
+        // a Warlord can snare a ship that passes by
+        if Length(s.lords) > 0 and not s.dark and :Chance(1 + s.level) then
+        begin
+            trap := s.lords[Random(0, Length(s.lords) - 1)];
+            if trap <> sec and trap <> s.sec then
+            begin
+                :Say("Oduya: A gravity snare has us! We're being pulled off course!");
+                sec := trap;
+                if not :Broken(kRgShields) then s.shieldUp := true;
+            end;
+        end;
+        if s.speed > 6 and not :Broken(kRgDrive) and :Chance((s.speed - 6) * from div 4) then
+        begin
+            :Say("Tolliver: We pushed the drive too hard!");
+            :Damage(kRgDrive, Random(100, 250));
+        end;
+        self.gChartSel := nil;
+        :EnterSector(sec);
+        if Length(s.here) = 0 then :Say("Sector" && :SecName(sec) && "is quiet.")
+        else :Say("Sector" && :SecName(sec) & ":" && Length(s.here) && "Skarn!");
+        if s.nova and s.nova.sec = sec then
+            :Say("Oduya: The sun here is about to go nova!");
+        :SavePrefs();
+        :UpdateUI();
+    end,
+
+    DoDock: func()
+    begin
+        local s := self.gS;
+        if s.docked then return :SetStatus("Already docked.");
+        if not :Beside(kRgOutpost) then
+            return :SetStatus("Move next to an outpost first.");
+        if s.dark then return :SetStatus("End stealth first.");
+        s.docked := true;
+        s.energy := kRgMaxEnergy;
+        s.shield := kRgMaxShield;
+        s.torps := kRgMaxTorps;
+        s.drones := kRgMaxDrones;
+        :Say("Docked. Energy, shields, torpedoes and drones are full. Repairs go four times faster here.");
+        :PassTime(10);
+        :UpdateUI();
+    end,
+
+    // rest for h hundredths of a day, half a day at a time
+    Rest: func(h)
+    begin
+        local s := self.gS;
+        local step;
+        self.gFx := Array(0, nil);
+        s.stir := nil;
+        while h > 0 and not s.over and not s.stir do
+        begin
+            step := Min(h, 50);
+            h := h - step;
+            :PassTime(step);
+            if not s.over and Length(s.here) > 0 then :FoesTurn();
+        end;
+        if h > 0 and s.stir and not s.over then :Say("Rest cut short.");
+        s.stir := nil;
+        :UpdateUI();
+    end,
+
+    WorstDamage: func()
+    begin
+        local n := 0;
+        foreach d in self.gS.dmg do n := Max(n, d);
+        if self.gS.docked then n := (n + 3) div 4;
+        return n;
+    end,
+
+    // ---------------- our weapons ----------------
+
+    // how much of a beam arrives, in percent
+    BeamPower: func(f)
+    begin
+        local s := self.gS;
+        local p := 100 - :Dist10(f.x - s.x, f.y - s.y) * 6 div 10;
+        if s.shieldUp then p := p * 3 div 4;
+        return Max(p, 25);
+    end,
+
+    // the Skarn we're aiming at: the chosen one, or all of them
+    Targets: func()
+    begin
+        local f;
+        if self.gSel then f := :FoeAt(self.gSel[0], self.gSel[1]);
+        if f then return [f];
+        return Clone(self.gS.here);
+    end,
+
+    // energy that should destroy them all
+    Enough: func(list)
+    begin
+        local n := 0;
+        foreach f in list do n := n + f.hp * 113 div :BeamPower(f) + 2;
+        return n;
+    end,
+
+    Uncover: func()
+    begin
+        local s := self.gS;
+        s.docked := nil;
+        if s.dark then
+        begin
+            s.dark := nil;
+            :Say("Firing gives us away. Stealth is off.");
+        end;
+    end,
+
+    // amount nil: just enough for each
+    FireBeams: func(amount)
+    begin
+        local s := self.gS;
+        local list := :Targets();
+        local need := :Enough(list);
+        local each, dmg, used;
+        if Length(list) = 0 then return nil;
+        if not amount then amount := need;
+        if amount >= s.energy then return :SetStatus("Not enough energy.");
+        :Uncover();
+        self.gFx := Array(0, nil);
+        s.energy := s.energy - amount;
+        foreach f in list do
+        begin
+            each := amount * (f.hp * 113 div :BeamPower(f) + 2) div need;
+            dmg := each * :BeamPower(f) div 100 * Random(90, 110) div 100;
+            :AddFx('beam, s.x, s.y, f.x, f.y);
+            :HitFoe(f, dmg);
+        end;
+        :Sound(kRgZap);
+        if amount > 900 and :Chance((amount - 900) div 20) and not s.over then
+        begin
+            :Say("Tolliver: The beams have overheated!");
+            :Damage(kRgBeams, Random(60, 160));
+        end;
+        :PassTime(2);
+        :EndTurn();
+    end,
+
+    HitFoe: func(f, dmg)
+    begin
+        f.hp := f.hp - dmg;
+        if f.hp <= 0 then return :Kill(f);
+        :Say(kRgNames[f.k] && "hit for" && dmg & "," && f.hp && "left.");
+    end,
+
+    Kill: func(f)
+    begin
+        local s := self.gS;
+        for i := Length(s.here) - 1 to 0 by -1 do
+            if s.here[i] = f then ArrayRemoveCount(s.here, i, 1);
+        :PutCell(f.x, f.y, kRgEmpty);
+        :AddFx('boom, f.x, f.y, 0, 0);
+        self.gBoom := true;
+        s.foes[s.sec] := s.foes[s.sec] - 1;
+        s.known[s.sec] := s.foes[s.sec];
+        s.left := s.left - 1;
+        :Say(kRgNames[f.k] && "destroyed!");
+        if f.k = kRgRaider then s.kRaid := s.kRaid + 1;
+        if f.k = kRgLancer then s.kLance := s.kLance + 1;
+        if f.k = kRgWarlord then
+        begin
+            s.kLord := s.kLord + 1;
+            :DropLord(s.sec);
+            s.endDay := s.endDay + 100;
+            :Say("Without their Warlord they are slower: you gain a day.");
+        end;
+        if self.gSel and self.gSel[0] = f.x and self.gSel[1] = f.y then self.gSel := nil;
+        if s.left <= 0 then :GameOver(true, "The Lantern Reach is safe again.");
+    end,
+
+    DropLord: func(sec)
+    begin
+        local lords := self.gS.lords;
+        for i := 0 to Length(lords) - 1 do
+            if lords[i] = sec then
+            begin
+                ArrayRemoveCount(lords, i, 1);
+                return true;
+            end;
+        return nil;
+    end,
+
+    FireTorps: func(n)
+    begin
+        local s := self.gS;
+        local tx, ty;
+        if not self.gSel then return :SetStatus("Tap a target first.");
+        tx := self.gSel[0];
+        ty := self.gSel[1];
+        :Uncover();
+        self.gFx := Array(0, nil);
+        while n > 0 and s.torps > 0 and not s.over do
+        begin
+            n := n - 1;
+            s.torps := s.torps - 1;
+            :OneTorp(tx, ty);
+        end;
+        if not self.gBoom then :Sound(kRgZap);
+        if not s.over then :PassTime(2);
+        :EndTurn();
+    end,
+
+    OneTorp: func(tx, ty)
+    begin
+        local s := self.gS;
+        local drift := 6;
+        local k, f;
+        if s.shieldUp then drift := drift + 2;
+        if :Broken(kRgComputer) then drift := drift + 5;
+        foreach c in :Trace(s.x, s.y, tx, ty, drift) do
+        begin
+            :AddFx('dot, c[0], c[1], 0, 0);
+            k := :CellAt(c[0], c[1]);
+            if k <> kRgEmpty then
+            begin
+                f := :FoeAt(c[0], c[1]);
+                if f then
+                begin
+                    if k = kRgWarlord and :Chance(15) then
+                        return :Say("The Warlord shoots the torpedo down.");
+                    return :HitFoe(f, Random(300, 600));
+                end;
+                if k = kRgSun then
+                begin
+                    if :Chance(50) then return :Flare(c[0], c[1]);
+                    return :Say("The sun swallows the torpedo.");
+                end;
+                if k = kRgRift then return :Say("The torpedo vanishes into a rift.");
+                :PutCell(c[0], c[1], kRgEmpty);
+                :AddFx('boom, c[0], c[1], 0, 0);
+                self.gBoom := true;
+                self.gSel := nil;
+                if k = kRgOutpost then
+                begin
+                    s.fort[s.sec] := 0;
+                    s.shotForts := s.shotForts + 1;
+                    return :Say("You have destroyed your own outpost!");
+                end;
+                s.world[s.sec] := 0;
+                s.shotWorlds := s.shotWorlds + 1;
+                return :Say("The world breaks apart.");
+            end;
+        end;
+        :Say("The torpedo misses.");
+    end,
+
+    // a sun blows up and hits everything around it, other suns included
+    Flare: func(x, y)
+    begin
+        local s := self.gS;
+        local k, f;
+        :Say("The sun flares and burns out!");
+        :PutCell(x, y, kRgEmpty);
+        s.suns[s.sec] := s.suns[s.sec] - 1;
+        :AddFx('boom, x, y, 0, 0);
+        self.gBoom := true;
+        for ny := Max(1, y - 1) to Min(9, y + 1) do
+            for nx := Max(1, x - 1) to Min(9, x + 1) do
+                if not s.over then
+                begin
+                    k := :CellAt(nx, ny);
+                    f := :FoeAt(nx, ny);
+                    if f then :HitFoe(f, Random(400, 700));
+                    if k = kRgShip then
+                    begin
+                        :Say("The flare hits the Halcyon!");
+                        :TakeHit(Random(400, 700));
+                    end;
+                    if k = kRgSun then :Flare(nx, ny);
+                end;
+    end,
+
+    // ---------------- the Skarn's turn ----------------
+
+    // everything that ends one of our turns goes through here
+    EndTurn: func()
+    begin
+        if not self.gS.over then :FoesTurn();
+        if self.gBoom then :Sound(kRgBoom);
+        self.gBoom := nil;
+        :UpdateUI();
+    end,
+
+    FoesTurn: func()
+    begin
+        local s := self.gS;
+        local shots := 0;
+        local d, dmg, before, shieldBefore;
+        if Length(s.here) = 0 then return nil;
+        if s.dark then
+        begin
+            s.energy := s.energy - 25;
+            if s.energy <= 0 then :GameOver(nil, "The Halcyon ran out of power.");
+            return nil;
+        end;
+        if s.docked then return :Say("The outpost's guns keep the Skarn away.");
+        before := s.energy;
+        shieldBefore := s.shield;
+        foreach f in Clone(s.here) do
+            if not s.over and f.hp > 0 and :FoeMoves(f) then
+            begin
+                d := :Dist10(f.x - s.x, f.y - s.y);
+                if f.k <> kRgRaider and :Chance(30) then :FoeMissile(f)
+                else
+                begin
+                    dmg := Max(25, 100 - d * 7 div 10) * f.hp div 100 * Random(35, 70) div 100;
+                    :AddFx('foe, f.x, f.y, s.x, s.y);
+                    shots := shots + 1;
+                    :TakeHit(dmg);
+                end;
+            end;
+        if s.over then return nil;
+        before := before - s.energy;
+        shieldBefore := shieldBefore - s.shield;
+        if shots > 0 or before > 0 or shieldBefore > 0 then
+        begin
+            if before = 0 then :Say("The Skarn fire: shields take" && shieldBefore & ".")
+            else if shieldBefore = 0 then :Say("The Skarn fire: the ship takes" && before & ".")
+            else :Say("The Skarn fire: shields take" && shieldBefore & ", the ship" && before & ".");
+        end;
+        if s.shieldUp and s.shield < 300 then :Say("Tolliver: Shields are nearly gone!");
+    end,
+
+    // move one of them if it wants to; nil if it has left the sector
+    FoeMoves: func(f)
+    begin
+        local s := self.gS;
+        local nx, ny, best, d, bestD, steps, sec;
+        local weak := f.hp * 3 < f.full;
+        if weak and f.k = kRgWarlord and :Chance(35) then
+        begin
+            sec := :Neighbour(s.sec);
+            if sec and s.foes[sec] < 8 then
+            begin
+                for i := Length(s.here) - 1 to 0 by -1 do
+                    if s.here[i] = f then ArrayRemoveCount(s.here, i, 1);
+                :PutCell(f.x, f.y, kRgEmpty);
+                :DropLord(s.sec);
+                AddArraySlot(s.lords, sec);
+                s.foes[s.sec] := s.foes[s.sec] - 1;
+                s.foes[sec] := s.foes[sec] + 1;
+                s.known[s.sec] := s.foes[s.sec];
+                :Say("The Warlord escapes to sector" && :SecName(sec) & ".");
+                if not :Broken(kRgLongScan) then s.known[sec] := s.foes[sec];
+                self.gSel := nil;
+                return nil;
+            end;
+        end;
+        steps := 0;
+        if f.k = kRgWarlord then steps := 2
+        else if s.level >= 4 or :Chance(15 * s.level) then steps := 1;
+        while steps > 0 do
+        begin
+            steps := steps - 1;
+            best := nil;
+            bestD := :Dist10(f.x - s.x, f.y - s.y);
+            if weak or bestD > 20 then
+                for y := Max(1, f.y - 1) to Min(9, f.y + 1) do
+                    for x := Max(1, f.x - 1) to Min(9, f.x + 1) do
+                        if :CellAt(x, y) = kRgEmpty then
+                        begin
+                            d := :Dist10(x - s.x, y - s.y);
+                            if (weak and d > bestD) or (not weak and d < bestD) then
+                            begin
+                                bestD := d;
+                                best := [x, y];
+                            end;
+                        end;
+            if best then
+            begin
+                // our aim follows it
+                if self.gSel and self.gSel[0] = f.x and self.gSel[1] = f.y then
+                    self.gSel := best;
+                :PutCell(f.x, f.y, kRgEmpty);
+                f.x := best[0];
+                f.y := best[1];
+                :PutCell(f.x, f.y, f.k);
+            end;
+        end;
+        return true;
+    end,
+
+    // a random sector next to this one, or nil
+    Neighbour: func(sec)
+    begin
+        local x := sec mod 8 + Random(-1, 1);
+        local y := sec div 8 + Random(-1, 1);
+        local n := y * 8 + x;
+        if x < 0 or x > 7 or y < 0 or y > 7 or n = sec then return nil;
+        if self.gS.dead[n] then return nil;
+        return n;
+    end,
+
+    // missiles fly in a line, so suns and even other Skarn give cover
+    FoeMissile: func(f)
+    begin
+        local s := self.gS;
+        local k, g;
+        foreach c in :Trace(f.x, f.y, s.x, s.y, 7) do
+        begin
+            :AddFx('dot, c[0], c[1], 0, 0);
+            k := :CellAt(c[0], c[1]);
+            if k = kRgShip then
+            begin
+                :Say("A missile from the" && kRgNames[f.k] && "hits us!");
+                return :TakeHit(Random(180, 380));
+            end;
+            if k <> kRgEmpty then
+            begin
+                g := :FoeAt(c[0], c[1]);
+                if g then
+                begin
+                    :Say("Their missile hits one of their own.");
+                    return :HitFoe(g, Random(180, 380));
+                end;
+                return :Say(kRgNames[k] && "stops their missile.");
+            end;
+        end;
+        :Say("Their missile misses.");
+    end,
+
+    // shields take a hit first; when they're low, some gets through
+    TakeHit: func(dmg)
+    begin
+        local s := self.gS;
+        local soak := 0;
+        if s.over then return nil;
+        if s.shieldUp then
+        begin
+            soak := dmg;
+            if s.shield < 450 then soak := dmg * s.shield div 450;
+            soak := Min(soak, s.shield);
+            s.shield := s.shield - soak;
+        end;
+        dmg := dmg - soak;
+        if dmg <= 0 then return nil;
+        s.energy := s.energy - dmg;
+        if s.energy <= 0 then return :GameOver(nil, "The Halcyon was destroyed in battle.");
+        if dmg >= 60 and :Chance(Min(dmg div 4, 60)) then
+            :Damage(Random(0, 8), dmg * Random(25, 60) div 100 * (s.level + 2) div 3 + 20);
+    end,
+
+    Damage: func(sys, h)
+    begin
+        local s := self.gS;
+        s.dmg[sys] := s.dmg[sys] + h;
+        :Say("Tolliver:" && kRgSystems[sys] && "damaged," && :Days(s.dmg[sys] + 9) && "days to repair.");
+        if sys = kRgShields and s.shieldUp then s.shieldUp := nil;
+    end,
+
+    // ---------------- the More menu ----------------
+
+    ToggleDark: func()
+    begin
+        local s := self.gS;
+        if s.dark then
+        begin
+            s.dark := nil;
+            :Say("Stealth is off.");
+            return :UpdateUI();
+        end;
+        if s.docked then return :SetStatus("Not while docked.");
+        if s.shieldUp then return :SetStatus("Lower the shields first.");
+        if s.energy < 300 then return :SetStatus("Not enough energy.");
+        s.dark := true;
+        :Say("We've gone dark. The Skarn can't see us, but it eats energy.");
+        :PassTime(2);
+        :UpdateUI();
+    end,
+
+    Survey: func()
+    begin
+        local s := self.gS;
+        local w := s.world[s.sec];
+        if w = 0 then return :SetStatus("There's no world here.");
+        if :Broken(kRgScanner) then return :SetStatus("The scanner is damaged.");
+        if w = 1 then
+        begin
+            w := 2;
+            if :Chance(60) then w := 3;
+            s.world[s.sec] := w;
+        end;
+        if w = 2 then :Say("Oduya: This world has no ore.");
+        if w = 3 then :Say("Oduya: There's lumen ore down there. Move next to it to mine.");
+        if w = 4 then :Say("Oduya: This world is mined out.");
+        :UpdateUI();
+    end,
+
+    Mine: func()
+    begin
+        local s := self.gS;
+        local w := s.world[s.sec];
+        if not :Beside(kRgWorld) then return :SetStatus("Move next to a world first.");
+        if w = 1 then return :SetStatus("Survey it first.");
+        if w <> 3 then return :SetStatus("There's no ore here.");
+        if s.shieldUp then return :SetStatus("Lower the shields first.");
+        s.world[s.sec] := 4;
+        s.ore := s.ore + 1;
+        :Say("The miners bring back a load of lumen ore.");
+        :PassTime(Random(30, 60));
+        :EndTurn();
+    end,
+
+    BurnOre: func()
+    begin
+        local s := self.gS;
+        local n;
+        if s.ore = 0 then return :SetStatus("We have no ore aboard.");
+        s.ore := s.ore - 1;
+        if :Chance(12) then
+        begin
+            :Say("Tolliver: The ore flared up in the reactor!");
+            :Damage(Random(0, 8), Random(80, 200));
+            :Damage(Random(0, 8), Random(80, 200));
+        end
+        else
+        begin
+            n := Min(Random(1200, 2200), kRgMaxEnergy - s.energy);
+            s.energy := s.energy + n;
+            :Say("Tolliver: That's" && n && "more energy.");
+        end;
+        :EndTurn();
+    end,
+
+    VentCore: func()
+    begin
+        local s := self.gS;
+        local r := Random(1, 100);
+        if s.vented then return :SetStatus("The core can only take that once.");
+        if Length(s.here) = 0 then return :SetStatus("There are no Skarn here.");
+        :Uncover();
+        s.vented := true;
+        self.gFx := Array(0, nil);
+        if r <= 65 then
+        begin
+            :Say("White fire pours out of the core...");
+            foreach f in Clone(s.here) do if not s.over then :Kill(f);
+            if not s.over then s.energy := s.energy - s.energy div 3;
+            return :EndTurn();
+        end;
+        if r <= 85 then
+        begin
+            :Say("Tolliver: It fizzled, and took the drive with it.");
+            :Damage(kRgDrive, 300);
+            return :EndTurn();
+        end;
+        :Say("Tolliver: It's running away from me!");
+        s.energy := Max(1, s.energy div 2);
+        :FallIn();
+        if s.energy <= 0 and not s.over then :GameOver(nil, "The core tore the Halcyon apart.");
+    end,
+
+    // the nearest outpost pulls us in, for a price
+    CallHelp: func()
+    begin
+        local s := self.gS;
+        local best, d, p;
+        if :Broken(kRgRadio) then return :SetStatus("The radio is damaged.");
+        if s.docked then return :SetStatus("We're already at an outpost.");
+        for i := 0 to 63 do
+            if s.fort[i] = 1 and (not best or :JumpDist(i) < d) then
+            begin
+                best := i;
+                d := :JumpDist(i);
+            end;
+        if best = nil then return :SetStatus("There are no outposts left to call.");
+        s.calls := s.calls + 1;
+        s.dark := nil;
+        :EnterSector(best);
+        // put the ship beside the outpost if there's room
+        for i := 0 to 80 do
+            if s.map[i] = kRgEmpty and not :Beside(kRgOutpost) then
+            begin
+                p := [s.x, s.y];
+                s.x := i mod 9 + 1;
+                s.y := i div 9 + 1;
+                if :Beside(kRgOutpost) then
+                begin
+                    :PutCell(p[0], p[1], kRgEmpty);
+                    :PutCell(s.x, s.y, kRgShip);
+                end
+                else
+                begin
+                    s.x := p[0];
+                    s.y := p[1];
+                end;
+            end;
+        self.gChartSel := nil;
+        self.gFx := Array(0, nil);
+        :Say("Sato: The outpost at" && :SecName(best) && "answered and towed us in.");
+        if :Beside(kRgOutpost) then :DoDock() else :UpdateUI();
+    end,
+
+    // a drone looks at every sector on its way
+    LaunchDrone: func(sec)
+    begin
+        local s := self.gS;
+        local x, y, n, dx, dy, i;
+        if sec = nil or sec = s.sec then
+            return :SetStatus("Tap a far sector on the chart first.");
+        if s.drones = 0 then return :SetStatus("No drones left.");
+        if :Broken(kRgRadio) then return :SetStatus("The radio is damaged.");
+        s.drones := s.drones - 1;
+        dx := sec mod 8 - s.sec mod 8;
+        dy := sec div 8 - s.sec div 8;
+        n := Max(Abs(dx), Abs(dy));
+        for k := 1 to n do
+        begin
+            x := ((s.sec mod 8) * 100 + 50 + dx * k * 100 div n) div 100;
+            y := ((s.sec div 8) * 100 + 50 + dy * k * 100 div n) div 100;
+            i := y * 8 + x;
+            s.known[i] := s.foes[i];
+        end;
+        // and all round the last one
+        for ny := Max(0, sec div 8 - 1) to Min(7, sec div 8 + 1) do
+            for nx := Max(0, sec mod 8 - 1) to Min(7, sec mod 8 + 1) do
+                s.known[ny * 8 + nx] := s.foes[ny * 8 + nx];
+        :Say("The drone reports from sector" && :SecName(sec) & ".");
+        :PassTime(5);
+        :EndTurn();
+    end,
+
+    // energy to shields, or back
+    SetShield: func(percent)
+    begin
+        local s := self.gS;
+        local want := kRgMaxShield * percent div 100 - s.shield;
+        if want > 0 then want := Min(want, s.energy - 100);
+        if want < 0 then want := -(Min(-want, kRgMaxEnergy - s.energy));
+        if want > 0 and s.energy <= 100 then return :SetStatus("Not enough energy.");
+        s.shield := s.shield + want;
+        s.energy := s.energy - want;
+        :UpdateUI();
+    end,
+
+    RaiseShields: func()
+    begin
+        local s := self.gS;
+        if s.shieldUp then s.shieldUp := nil
+        else
+        begin
+            if :Broken(kRgShields) then return :SetStatus("The shields are damaged.");
+            if s.dark then return :SetStatus("End stealth first.");
+            if s.energy <= 40 then return :SetStatus("Not enough energy.");
+            s.energy := s.energy - 40;
+            s.shieldUp := true;
+        end;
+        :UpdateUI();
+    end,
+
+    // ---------------- the end, and the score ----------------
+
+    Score: func()
+    begin
+        local s := self.gS;
+        local n := 10 * s.kRaid + 15 * s.kLance + 60 * s.kLord
+                   - 100 * s.shotForts - 20 * s.lostForts - 15 * s.shotWorlds - 50 * s.calls;
+        if s.over then
+        begin
+            if s.won then n := n + 100 * s.level + 5 * (s.endDay - s.day) div 100
+            else n := n - 100;
+        end;
+        return n;
+    end,
+
+    ScoreText: func()
+    begin
+        local s := self.gS;
+        local t := "Raiders" && s.kRaid & ", Lancers" && s.kLance & ", Warlords" && s.kLord;
+        if s.lostForts + s.shotForts > 0 then
+            t := t & "\nOutposts lost" && s.lostForts + s.shotForts;
+        if s.calls > 0 then t := t & "\nCalls for help" && s.calls;
+        return t & "\nScore" && :Score() && "(" & kRgLevelNames[s.level - 1] & ")";
+    end,
+
+    GameOver: func(won, txt)
+    begin
+        local s := self.gS;
+        local n;
+        if s.over then return nil;
+        s.over := txt;
+        s.won := won;
+        s.transit := nil;
+        n := :Score();
+        if not self.gBest then self.gBest := Array(0, nil);
+        AddArraySlot(self.gBest, {score: n, level: s.level, won: won});
+        Sort(self.gBest, '|>|, 'score);
+        if Length(self.gBest) > 5 then SetLength(self.gBest, 5);
+        :Say(txt);
+        // let the screen settle before the alert covers it
+        AddDelayedSend(self, 'ShowEnd, [txt], 300);
+        :SavePrefs();
+    end,
+
+    ShowEnd: func(txt)
+    begin
+        if not self.gS or not self.gS.over then return nil;
+        if self.gS.won then :Alert("Victory!" && txt & "\n" & :ScoreText())
+        else :Alert(txt & "\n" & :ScoreText());
+        if self.views then :UpdateUI();
+    end,
+
+    ShowBest: func()
+    begin
+        local t := "";
+        local n := 0;
+        if not self.gBest or Length(self.gBest) = 0 then
+            return :Alert("No finished patrols yet.");
+        foreach b in self.gBest do
+        begin
+            n := n + 1;
+            t := t & n & "." && b.score && kRgLevelNames[b.level - 1];
+            if b.won then t := t & ", won";
+            t := t & "\n";
+        end;
+        :Alert("Best scores\n" & t);
+    end,
+
+    // ---------------- buttons and menus ----------------
+
+    Command: func(cmd, btn)
+    begin
+        local s := self.gS;
+        local n;
+        if cmd = 'newGame then return :Menu('level, btn, kRgLevelNames, [1, 2, 3, 4, 5]);
+        if cmd = 'best then return :ShowBest();
+        if not :Live() then return :SetStatus("Tap New to start a patrol.");
+
+        if cmd = 'beams then
+        begin
+            if :Broken(kRgBeams) then return :SetStatus("The beams are damaged.");
+            if Length(s.here) = 0 then return :SetStatus("There are no Skarn here.");
+            n := :Enough(:Targets());
+            if :Broken(kRgComputer) or :Broken(kRgScanner) then
+                return :Menu('beams, btn, ["100", "200", "400", "600", "800", "1200"],
+                             [100, 200, 400, 600, 800, 1200]);
+            return :Menu('beams, btn, ["Just enough:" && n, "100", "200", "400", "600", "800", "1200"],
+                         [nil, 100, 200, 400, 600, 800, 1200]);
+        end;
+        if cmd = 'torp then
+        begin
+            if :Broken(kRgTubes) then return :SetStatus("The tubes are damaged.");
+            if s.torps = 0 then return :SetStatus("No torpedoes left.");
+            if not self.gSel then return :SetStatus("Tap a target first.");
+            if s.torps = 1 then return :FireTorps(1);
+            if s.torps = 2 then return :Menu('torp, btn, ["Fire 1", "Fire 2"], [1, 2]);
+            return :Menu('torp, btn, ["Fire 1", "Fire 2", "Fire 3"], [1, 2, 3]);
+        end;
+        if cmd = 'shields then
+        begin
+            if s.shieldUp then n := "Lower" else n := "Raise";
+            return :Menu('shields, btn, [n, "Fill to 100%", "Set to 75%", "Set to 50%", "Set to 25%", "Drain to 0%"],
+                         [nil, 100, 75, 50, 25, 0]);
+        end;
+        if cmd = 'jump then return :Jump(self.gChartSel);
+        if cmd = 'speed then
+            return :Menu('speed, btn, ["Speed 2", "Speed 3", "Speed 4", "Speed 5", "Speed 6", "Speed 7", "Speed 8"],
+                         [2, 3, 4, 5, 6, 7, 8]);
+        if cmd = 'dock then return :DoDock();
+        if cmd = 'rest then
+        begin
+            n := :WorstDamage();
+            if n > 0 then
+                return :Menu('rest, btn, ["Half a day", "1 day", "2 days", "Until repaired:" && :Days(n + 9)],
+                             [50, 100, 200, n]);
+            return :Menu('rest, btn, ["Half a day", "1 day", "2 days"], [50, 100, 200]);
+        end;
+        if cmd = 'drone then return :LaunchDrone(self.gChartSel);
+        if cmd = 'damage then return :ShowDamage();
+        if cmd = 'more then
+        begin
+            if s.dark then n := "End stealth" else n := "Go dark (stealth)";
+            return :Menu('more, btn, [n, "Survey world", "Mine ore", "Burn ore (" & s.ore & ")",
+                                      "Vent the core...", "Call for help...", "Score so far"],
+                         ['dark, 'survey, 'mine, 'burn, 'vent, 'help, 'score]);
+        end;
+    end,
+
+    // a menu just above its button; vals[i] is what choice i means
+    Menu: func(kind, btn, items, vals)
+    begin
+        local gb := btn:GlobalBox();
+        self.gMenuKind := kind;
+        self.gMenuVals := vals;
+        DoPopup(items, gb.left, Max(0, gb.top - 14 * Length(items)), self);
+    end,
+
+    pickCanceledScript: func() nil,
+
+    pickActionScript: func(index)
+    begin
+        local kind := self.gMenuKind;
+        local v := self.gMenuVals[index];
+        if kind = 'level then
+        begin
+            self.gNewLevel := v;
+            // let this menu close before opening the next one
+            AddDelayedSend(self, 'AskLength, [], 100);
+            return nil;
+        end;
+        if kind = 'length then return :StartGame(self.gNewLevel, v);
+        if not :Live() then return nil;
+        if kind = 'beams then return :FireBeams(v);
+        if kind = 'torp then return :FireTorps(v);
+        if kind = 'shields then
+        begin
+            if v = nil then return :RaiseShields();
+            return :SetShield(v);
+        end;
+        if kind = 'speed then
+        begin
+            self.gS.speed := v;
+            return :UpdateUI();
+        end;
+        if kind = 'rest then return :Rest(v);
+        if v = 'dark then return :ToggleDark();
+        if v = 'survey then return :Survey();
+        if v = 'mine then return :Mine();
+        if v = 'burn then return :BurnOre();
+        if v = 'vent then
+            return :Ask("Vent the core? It usually burns every Skarn in the sector, but it can go badly wrong. It works once per patrol.",
+                        "Vent it", 'VentCore);
+        if v = 'help then
+            return :Ask("Call for help? The nearest outpost will tow you in. It costs 50 points.",
+                        "Call", 'CallHelp);
+        if v = 'score then :Alert(:ScoreText());
+    end,
+
+    AskLength: func()
+        if self.views and self.views.newGame then
+            :Menu('length, self.views.newGame, kRgLengthNames, [0, 1, 2]),
+
+    Ask: func(txt, yes, message)
+    begin
+        local base := self;
+        AsyncConfirm(txt, [{value: 'yes, text: yes}, {value: 'no, text: "Cancel"}],
+            func(v) if v = 'yes then base:Asked(message));
+    end,
+
+    Asked: func(message)
+    begin
+        if not :Live() then return nil;
+        if message = 'VentCore then return :VentCore();
+        if message = 'CallHelp then return :CallHelp();
+    end,
+
+    ShowDamage: func()
+    begin
+        local s := self.gS;
+        local t := "";
+        for i := 0 to 8 do
+            if s.dmg[i] > 0 then
+                t := t & kRgSystems[i] & ":" && :Days(s.dmg[i] + 9) && "days, docked"
+                     && :Days(s.dmg[i] div 4 + 9) & "\n";
+        if StrLen(t) = 0 then t := "Everything works.";
+        :Alert(t);
+    end,
+
+    // ---------------- taps ----------------
+
+    CanvasTap: func(v, key, gx, gy)
+    begin
+        local box := v:GlobalBox();
+        local x := gx - box.left - 2;
+        local y := gy - box.top - 2;
+        if not :Live() then
+        begin
+            if key = 'board then :SetStatus("Tap New to start a patrol.");
+            return nil;
+        end;
+        if key = 'board then
+            :BoardTap(Min(Max(x, 0) div 22 + 1, 9), Min(Max(y, 0) div 22 + 1, 9))
+        else if key = 'chart then
+            :ChartTap(Min(Max(y, 0) div 14, 7) * 8 + Min(Max(x, 0) div 19, 7));
+    end,
+
+    // the first tap chooses a cell and says what's there; the second goes
+    BoardTap: func(x, y)
+    begin
+        local s := self.gS;
+        local k := :CellAt(x, y);
+        local again := self.gSel and self.gSel[0] = x and self.gSel[1] = y;
+        local f, txt;
+        if :Broken(kRgScanner) and not :NextTo(x, y) then k := nil;
+        self.gFx := Array(0, nil);
+        if x = s.x and y = s.y then
+        begin
+            self.gSel := nil;
+            return :UpdateUI();
+        end;
+        if again and (k = kRgEmpty or k = kRgRift or k = nil) then return :MoveTo(x, y);
+        self.gSel := [x, y];
+        if k = nil then return :SetStatus("Can't see that far. Tap again to fly there.");
+        if k = kRgEmpty then
+            return :SetStatus("Tap again to fly there (" & :MoveCost(x, y) && "energy).");
+        if k = kRgRift then return :SetStatus("A rift. Tap again to fly in, if you dare.");
+        txt := kRgNames[k];
+        f := :FoeAt(x, y);
+        if f then txt := txt & ", strength" && f.hp & ", range" && (:Dist10(x - s.x, y - s.y) + 5) div 10;
+        if k = kRgOutpost and not s.docked then txt := txt & ": move next to it and tap Dock";
+        if k = kRgWorld then txt := txt & ["", ": not surveyed", ": no ore", ": has lumen ore", ": mined out"][s.world[s.sec]];
+        :SetStatus(txt);
+    end,
+
+    ChartTap: func(sec)
+    begin
+        local s := self.gS;
+        local txt := "Sector" && :SecName(sec);
+        if sec = self.gChartSel then return :Jump(sec);
+        if sec = s.sec then
+        begin
+            self.gChartSel := nil;
+            return :SetStatus(txt & ": you are here");
+        end;
+        self.gChartSel := sec;
+        if s.dead[sec] then return :SetStatus(txt & ": destroyed by a nova");
+        :SetStatus(txt & ":" && :Days(:JumpTime(sec) + 5) && "days," && :JumpCost(sec) && "energy. Tap again.");
+    end,
+
+    // ---------------- preferences, sound ----------------
+
+    ShowPrefs: func()
+    begin
+        local slip;
+        if self.gPrefsSlip then return nil;
+        slip := BuildContext(kRgPrefsSlip);
+        slip.rgBase := self;
+        slip:Open();
+        self.gPrefsSlip := slip;
+    end,
+
+    PrefsApply: func()
+    begin
+        if self.gSoundBox then
+            self.gSoundOff := not self.gSoundBox.viewValue;
+        self.gSoundBox := nil;
+        :SavePrefs();
+    end,
+
+    LoadPrefs: func()
+    begin
+        try
+        begin
+            local prefs := GetAppPrefs(kAppSymbol, Clone({game: nil}));
+            if prefs.game then
+            begin
+                self.gS := DeepClone(prefs.game);
+                AddArraySlot(self.gLog, "Welcome back, Captain.");
+            end;
+            if prefs.best then self.gBest := DeepClone(prefs.best);
+            self.gSoundOff := prefs.soundOff;
+        end
+        onexception |evt.ex| do nil;
+    end,
+
+    SavePrefs: func()
+    begin
+        try
+        begin
+            local prefs := GetAppPrefs(kAppSymbol, Clone({game: nil}));
+            prefs.game := DeepClone(self.gS);
+            prefs.best := DeepClone(self.gBest);
+            prefs.soundOff := self.gSoundOff;
+            EntryChangeXmit(prefs, kAppSymbol);
+        end
+        onexception |evt.ex| do nil;
+    end,
+
+    Sound: func(snd)
+    begin
+        if self.gSoundOff then return nil;
+        try PlaySound(snd); onexception |evt.ex| do nil;
+    end,
+
+    // ---------------- status and log ----------------
+
+    // show a message until the next change
+    SetStatus: func(m)
+    begin
+        self.gMsg := m;
+        :UpdateUI();
+    end,
+
+    StatusText: func()
+    begin
+        local s := self.gS;
+        local where;
+        if not s then return "Tap New to start a patrol";
+        if s.over then
+        begin
+            if s.won then return "Victory! Score" && :Score();
+            return "Patrol over. Score" && :Score();
+        end;
+        where := "Sector" && :SecName(s.sec);
+        if s.nova and s.nova.sec = s.sec then return where & ": nova soon, get out!";
+        if s.docked then return where & ": docked";
+        if s.dark then return where & ": running dark";
+        if Length(s.here) > 0 then return where & ": RED ALERT";
+        if :Beside(kRgOutpost) then return where & ": outpost alongside, tap Dock";
+        if s.energy < 1000 then return where & ": energy is low";
+        return where & ": all quiet";
+    end,
+
+    SetText: func(key, txt)
+    begin
+        local v := self.views.(key);
+        if v and not StrEqual(v.text, txt) then SetValue(v, 'text, txt);
+    end,
+
+    UpdateUI: func()
+    begin
+        local msg := self.gMsg;
+        local s := self.gS;
+        local t, up;
+        self.gMsg := nil;
+        if not self.views then return nil;
+        if not msg then msg := :StatusText();
+        :SetText('status, msg);
+        if s then
+        begin
+            :SetText('energyT, "Energy" && Max(s.energy, 0));
+            if :Broken(kRgShields) then up := "out"
+            else if s.shieldUp then up := "up"
+            else up := "down";
+            :SetText('shieldT, "Shields" && s.shield && up);
+            t := "Day" && :Days(s.day) & "\nDays left" && :Days(Max(s.endDay - s.day, 0))
+                 & "\nSkarn left" && Max(s.left, 0) & "\nTorpedoes" && s.torps & "\nDrones" && s.drones;
+            if s.ore > 0 then t := t & "\nOre" && s.ore;
+            for i := 0 to 8 do
+                if s.dmg[i] > 0 then t := t & "\n!" && kRgSystems[i] && :Days(s.dmg[i] + 9);
+            :SetText('info, t);
+            :SetText('speed, "Speed" && Min(s.speed, :TopSpeed()));
+        end;
+        foreach k in ['board, 'chart, 'energyBar, 'shieldBar] do
+            if self.views.(k) then self.views.(k):Dirty();
+    end,
+
+    // add to the message list, wrapping long lines
+    Say: func(txt)
+    begin
+        local box := :Layout().logBox;
+        local wide := Max((box.right - box.left) * 10 div 56, 16);
+        local cut;
+        while StrLen(txt) > wide do
+        begin
+            cut := wide;
+            while cut > 8 and txt[cut] <> $  do cut := cut - 1;
+            if cut = 8 then cut := wide;
+            AddArraySlot(self.gLog, SubStr(txt, 0, cut));
+            while cut < StrLen(txt) and txt[cut] = $  do cut := cut + 1;
+            txt := " " & SubStr(txt, cut, StrLen(txt) - cut);
+        end;
+        AddArraySlot(self.gLog, txt);
+        if Length(self.gLog) > kRgMaxLog then
+            ArrayRemoveCount(self.gLog, 0, Length(self.gLog) - kRgMaxLog);
+        // several messages often come together: show them once
+        if not self.gLogDue then
+        begin
+            self.gLogDue := true;
+            AddDelayedSend(self, 'ShowLogLines, [], 30);
+        end;
+        return nil;
+    end,
+
+    ShowLogLines: func()
+    begin
+        local box := :Layout().logBox;
+        local rows := (box.bottom - box.top) div 13;
+        local txt := "";
+        self.gLogDue := nil;
+        if not self.views then return nil;
+        for i := Max(0, Length(self.gLog) - rows) to Length(self.gLog) - 1 do
+            txt := txt & self.gLog[i] & "\n";
+        :SetText('logBox, txt);
+    end,
+
+    // ---------------- drawing ----------------
+
+    AddNumber: func(out, n, x, y)
+    begin
+        local t := "" & n;
+        local left := x - (StrLen(t) * 7 - 3) div 2;
+        local g;
+        for i := 0 to StrLen(t) - 1 do
+        begin
+            foreach k in kRgDigits[Ord(t[i]) - Ord($0)] do
+            begin
+                g := kRgSegs[k];
+                AddArraySlot(out, MakeLine(left + g[0], y - 4 + g[1],
+                                           left + g[2], y - 4 + g[3]));
+            end;
+            left := left + 7;
+        end;
+    end,
+
+    // draw a list of shapes, unless it's empty
+    Paint: func(v, shapes, style)
+        if Length(shapes) > 0 then v:DrawShape(shapes, style),
+
+    DrawCanvas: func(v, key)
+    begin
+        local box := v:LocalBox();
+        if key = 'board then return :DrawBoard(v, box);
+        if key = 'chart then return :DrawChart(v, box);
+        if not self.gS then return :DrawBar(v, box, 0, 1);
+        if key = 'energyBar then return :DrawBar(v, box, self.gS.energy, kRgMaxEnergy);
+        :DrawBar(v, box, self.gS.shield, kRgMaxShield);
+    end,
+
+    DrawBar: func(v, box, n, top)
+    begin
+        local w := (box.right - box.left) * Max(n, 0) div top;
+        local style := kRgBlackStyle;
+        v:DrawShape(MakeRect(box.left, box.top, box.right, box.bottom), kRgWhiteStyle);
+        if top = kRgMaxShield and not self.gS.shieldUp then style := kRgGrayStyle;
+        if w > 1 then v:DrawShape(MakeRect(box.left, box.top, box.left + w, box.bottom), style);
+    end,
+
+    // the lines of a starburst
+    AddRays: func(out, cx, cy, r1, r2)
+        foreach d in kRgDirs do
+            AddArraySlot(out, MakeLine(cx + d[0] * r1 div 10, cy + d[1] * r1 div 10,
+                                       cx + d[0] * r2 div 10, cy + d[1] * r2 div 10)),
+
+    DrawBoard: func(v, box)
+    begin
+        local s := self.gS;
+        local x0 := box.left + 2;
+        local y0 := box.top + 2;
+        local grid := Array(0, nil);
+        local black := Array(0, nil);
+        local white := Array(0, nil);
+        local gray := Array(0, nil);
+        local light := Array(0, nil);
+        local lines := Array(0, nil);
+        local fog := Array(0, nil);
+        local theirs := Array(0, nil);
+        local eyes := Array(0, nil);
+        local cx, cy, k, d, r, x, y;
+
+        v:DrawShape(MakeRect(box.left, box.top, box.right, box.bottom), kRgFrameStyle);
+        for i := 1 to 8 do
+        begin
+            AddArraySlot(grid, MakeLine(x0 + i * 22, y0, x0 + i * 22, y0 + 197));
+            AddArraySlot(grid, MakeLine(x0, y0 + i * 22, x0 + 197, y0 + i * 22));
+        end;
+        v:DrawShape(grid, kRgGridStyle);
+        if not s then return nil;
+
+        for i := 0 to 80 do
+        begin
+            x := i mod 9 + 1;
+            y := i div 9 + 1;
+            k := s.map[i];
+            cx := x0 + i mod 9 * 22 + 11;
+            cy := y0 + i div 9 * 22 + 11;
+            if :Broken(kRgScanner) and not :NextTo(x, y) then
+            begin
+                AddArraySlot(fog, MakeRect(cx - 10, cy - 10, cx + 11, cy + 11));
+                k := kRgEmpty;
+            end;
+            if k = kRgShip and not (s.over and not s.won) then
+            begin
+                // a finned rocket pointing where we're going
+                d := kRgDirs[s.heading];
+                r := kRgDirs[(s.heading + 2) mod 8];
+                k := Array(0, nil);
+                foreach q in kRgHull do
+                begin
+                    AddArraySlot(k, cx + (d[0] * q[0] + r[0] * q[1]) div 10);
+                    AddArraySlot(k, cy + (d[1] * q[0] + r[1] * q[1]) div 10);
+                end;
+                k := MakePolygon(k);
+                AddArraySlot(eyes, MakeOval(cx + d[0] * 2 div 10 - 2, cy + d[1] * 2 div 10 - 2,
+                                            cx + d[0] * 2 div 10 + 2, cy + d[1] * 2 div 10 + 2));
+                if s.dark then AddArraySlot(light, k) else AddArraySlot(white, k);
+                if s.shieldUp then
+                    AddArraySlot(lines, MakeOval(cx - 11, cy - 11, cx + 11, cy + 11));
+                k := kRgEmpty;
+            end;
+            if k = kRgRaider then
+                AddArraySlot(black, MakePolygon([cx, cy - 3, cx + 8, cy - 8, cx + 5, cy + 1,
+                    cx + 8, cy + 8, cx, cy + 4, cx - 8, cy + 8, cx - 5, cy + 1, cx - 8, cy - 8, cx, cy - 3]));
+            if k = kRgLancer then
+            begin
+                AddArraySlot(black, MakePolygon([cx, cy - 10, cx + 3, cy, cx, cy + 10, cx - 3, cy, cx, cy - 10]));
+                AddArraySlot(black, MakePolygon([cx - 9, cy + 6, cx, cy - 1, cx + 9, cy + 6, cx, cy + 3, cx - 9, cy + 6]));
+            end;
+            if k = kRgWarlord then
+            begin
+                AddArraySlot(black, MakePolygon([cx, cy - 10, cx + 10, cy, cx, cy + 10, cx - 10, cy, cx, cy - 10]));
+                AddArraySlot(black, MakeRect(cx - 7, cy - 7, cx + 8, cy + 8));
+                AddArraySlot(eyes, MakeOval(cx - 4, cy - 4, cx + 4, cy + 4));
+            end;
+            if k = kRgSun then
+            begin
+                AddArraySlot(white, MakeOval(cx - 4, cy - 4, cx + 5, cy + 5));
+                :AddRays(lines, cx, cy, 6, 9);
+            end;
+            if k = kRgOutpost then
+            begin
+                AddArraySlot(light, MakeRect(cx - 8, cy - 8, cx + 9, cy + 9));
+                AddArraySlot(black, MakeRect(cx - 3, cy - 3, cx + 4, cy + 4));
+                AddArraySlot(lines, MakeLine(cx - 8, cy - 8, cx + 8, cy + 8));
+                AddArraySlot(lines, MakeLine(cx - 8, cy + 8, cx + 8, cy - 8));
+            end;
+            if k = kRgWorld then
+            begin
+                AddArraySlot(gray, MakeOval(cx - 7, cy - 7, cx + 8, cy + 8));
+                AddArraySlot(lines, MakeLine(cx - 10, cy + 4, cx + 10, cy - 4));
+            end;
+            if k = kRgRift then
+            begin
+                AddArraySlot(light, MakeOval(cx - 9, cy - 5, cx + 10, cy + 6));
+                AddArraySlot(black, MakeOval(cx - 5, cy - 2, cx + 6, cy + 3));
+            end;
+        end;
+        :Paint(v, fog, kRgFogStyle);
+        :Paint(v, light, kRgLightStyle);
+        :Paint(v, gray, kRgGrayStyle);
+        :Paint(v, white, kRgWhiteStyle);
+
+        // what the last turn's shots looked like
+        grid := Array(0, nil);
+        fog := Array(0, nil);
+        foreach f in self.gFx do
+        begin
+            cx := x0 + f[1] * 22 - 11;
+            cy := y0 + f[2] * 22 - 11;
+            if f[0] = 'beam then
+                AddArraySlot(grid, MakeLine(cx, cy, x0 + f[3] * 22 - 11, y0 + f[4] * 22 - 11));
+            if f[0] = 'foe then
+                AddArraySlot(theirs, MakeLine(cx, cy, x0 + f[3] * 22 - 11, y0 + f[4] * 22 - 11));
+            if f[0] = 'boom then :AddRays(fog, cx, cy, 3, 13);
+            if f[0] = 'dot then AddArraySlot(black, MakeOval(cx - 2, cy - 2, cx + 2, cy + 2));
+        end;
+        :Paint(v, theirs, kRgGrayLine);
+        :Paint(v, grid, kRgLineStyle);
+        :Paint(v, black, kRgBlackStyle);
+        :Paint(v, eyes, kRgWhiteStyle);
+        :Paint(v, lines, kRgLineStyle);
+        :Paint(v, fog, kRgThickLine);
+        if self.gSel then
+        begin
+            cx := x0 + self.gSel[0] * 22 - 22;
+            cy := y0 + self.gSel[1] * 22 - 22;
+            v:DrawShape(MakeRect(cx, cy, cx + 23, cy + 23), kRgThickLine);
+        end;
+    end,
+
+    DrawChart: func(v, box)
+    begin
+        local s := self.gS;
+        local x0 := box.left + 2;
+        local y0 := box.top + 2;
+        local grid := Array(0, nil);
+        local fog := Array(0, nil);
+        local black := Array(0, nil);
+        local lines := Array(0, nil);
+        local white := Array(0, nil);
+        local x, y;
+        v:DrawShape(MakeRect(box.left, box.top, box.right, box.bottom), kRgFrameStyle);
+        if s then
+            for i := 0 to 63 do
+            begin
+                x := x0 + i mod 8 * 19;
+                y := y0 + i div 8 * 14;
+                if s.dead[i] then AddArraySlot(black, MakeRect(x, y, x + 19, y + 14))
+                else
+                begin
+                    if s.known[i] = nil then AddArraySlot(fog, MakeRect(x, y, x + 19, y + 14))
+                    else
+                    begin
+                        if s.known[i] > 0 then :AddNumber(lines, s.known[i], x + 6, y + 7);
+                        if s.world[i] > 0 then AddArraySlot(white, MakeOval(x + 11, y + 4, x + 17, y + 10));
+                    end;
+                    if s.fort[i] = 1 then
+                    begin
+                        AddArraySlot(black, MakeRect(x + 11, y + 4, x + 17, y + 10));
+                        if s.siege and s.siege.sec = i and not :Broken(kRgRadio) then
+                            AddArraySlot(lines, MakeRect(x + 9, y + 2, x + 19, y + 12));
+                    end;
+                end;
+            end;
+        :Paint(v, fog, kRgFogStyle);
+        for i := 1 to 7 do
+        begin
+            AddArraySlot(grid, MakeLine(x0 + i * 19, y0, x0 + i * 19, y0 + 111));
+            AddArraySlot(grid, MakeLine(x0, y0 + i * 14, x0 + 151, y0 + i * 14));
+        end;
+        v:DrawShape(grid, kRgGrayThin);
+        :Paint(v, black, kRgBlackStyle);
+        :Paint(v, white, kRgWhiteStyle);
+        :Paint(v, lines, kRgLineStyle);
+        if not s then return nil;
+        x := x0 + s.sec mod 8 * 19;
+        y := y0 + s.sec div 8 * 14;
+        v:DrawShape(MakeRect(x, y, x + 20, y + 15), kRgThickLine);
+        if self.gChartSel then
+        begin
+            x := x0 + self.gChartSel mod 8 * 19;
+            y := y0 + self.gChartSel div 8 * 14;
+            v:DrawShape([MakeRect(x + 1, y + 1, x + 19, y + 14)], kRgLineStyle);
+        end;
+    end
+});
