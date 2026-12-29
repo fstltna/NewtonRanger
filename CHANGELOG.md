@@ -3,6 +3,11 @@
 The version is set in `NewtonRanger.ns` (`kRgVersion`) and shown in the About slip.
 When you build a release, set the same number in NTK's Project Settings.
 
+## 1.0.3 (2026-12-28)
+
+- Fits the screen sideways when the button bar is at the side. The numbers for
+  energy and shields were hidden, and the Torpedo and Damage buttons cut short.
+
 ## 1.0.2 (2026-12-26)
 
 - Beams, torpedo tracks and explosions clear from the map after a second and a

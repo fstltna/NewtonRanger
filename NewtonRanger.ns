@@ -17,7 +17,7 @@
 // =====================================================================
 
 // Version shown in About. Bumped with every change; see CHANGELOG.md.
-DefConst('kRgVersion, "1.0.2");
+DefConst('kRgVersion, "1.0.3");
 
 DefConst('kRgFrameStyle, {penSize: 2, penPattern: vfBlack, fillPattern: vfWhite});
 DefConst('kRgLineStyle,  {penSize: 1, penPattern: vfBlack});
@@ -544,6 +544,26 @@ DefConst('kRgBase, {
         local btnTop := h - 24;
         local btns := Array(12, nil);
         local x, y, bw, sw;
+        // sideways with the button bar at the side: narrower, but higher
+        if w > h and h >= 300 then
+        begin
+            x := 214;
+            bw := (w - x - 6) div 4;
+            for i := 0 to 9 do
+                btns[i] := RelBounds(x + (i mod 4) * bw, btnTop - 64 + (i div 4) * 20, bw - 3, 16);
+            btns[10] := RelBounds(28, btnTop, 40, 16);
+            btns[11] := RelBounds(72, btnTop, 70, 16);
+            sw := (w - x - 14) div 2;
+            y := x + sw + 8;
+            return {btnTop: btnTop, btns: btns,
+                    status: RelBounds(4, 4, w - 8, 15),
+                    board: RelBounds(6, 22, 202, 202),
+                    energyT: RelBounds(x, 22, sw, 13), energyBar: RelBounds(x, 35, sw, 7),
+                    shieldT: RelBounds(y, 22, sw, 13), shieldBar: RelBounds(y, 35, sw, 7),
+                    chart: RelBounds(w - 162, 46, 156, 116),
+                    info: RelBounds(6, 228, 202, btnTop - 230),
+                    logBox: RelBounds(x, 166, w - x - 6, btnTop - 232)};
+        end;
         if w > h then
         begin
             x := 214;
@@ -2136,6 +2156,8 @@ DefConst('kRgBase, {
         local msg := self.gMsg;
         local s := self.gS;
         local t, up;
+        local sep := "\n";
+        local vb := self.viewBounds;
         self.gMsg := nil;
         if not self.views then return nil;
         if not msg then msg := :StatusText();
@@ -2147,11 +2169,13 @@ DefConst('kRgBase, {
             else if s.shieldUp then up := "up"
             else up := "down";
             :SetText('shieldT, "Shields" && s.shield && up);
-            t := "Day" && :Days(s.day) & "\nDays left" && :Days(Max(s.endDay - s.day, 0))
-                 & "\nSkarn left" && Max(s.left, 0) & "\nTorpedoes" && s.torps & "\nDrones" && s.drones;
-            if s.ore > 0 then t := t & "\nOre" && s.ore;
+            // low and wide in this layout, so one after another, not a list
+            if vb.right - vb.left > vb.bottom - vb.top and vb.bottom - vb.top >= 300 then sep := ".  ";
+            t := "Day" && :Days(s.day) & sep & "Days left" && :Days(Max(s.endDay - s.day, 0))
+                 & sep & "Skarn left" && Max(s.left, 0) & sep & "Torpedoes" && s.torps & sep & "Drones" && s.drones;
+            if s.ore > 0 then t := t & sep & "Ore" && s.ore;
             for i := 0 to 8 do
-                if s.dmg[i] > 0 then t := t & "\n!" && kRgSystems[i] && :Days(s.dmg[i] + 9);
+                if s.dmg[i] > 0 then t := t & sep & "!" && kRgSystems[i] && :Days(s.dmg[i] + 9);
             :SetText('info, t);
             :SetText('speed, "Speed" && Min(s.speed, :TopSpeed()));
         end;

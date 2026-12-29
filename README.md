@@ -1,6 +1,6 @@
 # NewtonRanger
 
-Version 1.0.2. See [CHANGELOG.md](CHANGELOG.md) for what changed in each version.
+Version 1.0.3. See [CHANGELOG.md](CHANGELOG.md) for what changed in each version.
 
 A turn-based space patrol game for the MessagePad 2000/2100 (Newton OS 2.1). You command the patrol ship *Halcyon* in the Lantern Reach, 64 sectors of space, and must destroy every Skarn raider before time runs out.
 

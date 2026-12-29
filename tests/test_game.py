@@ -161,12 +161,12 @@ def test_rules():
         assert fits(page(n)) <= 12, page(n)
         n.click('Next' if i < 2 else 'OK', sl)
     assert not n.slips
-    n.ip.send(info, 'DoInfoAbout', []); assert '1.0.2' in page(n); n.click('OK', n.slips[-1])
+    n.ip.send(info, 'DoInfoAbout', []); assert '1.0.3' in page(n); n.click('OK', n.slips[-1])
     s.dmg[:] = [1234] * 9; n.click('Damage'); assert fits(page(n)) <= 12, page(n); n.click('OK', n.slips[-1])
     n.v('gS').update({sym('calls'): 2, sym('lostForts'): 1}); n.click('More...'); n.pick('Score'); assert fits(page(n)) <= 12
     n.close(n.base); assert not n.slips; ok(n)
     # both ways up
-    for w, h in ((320, 434), (480, 274)):
+    for w, h in ((320, 434), (480, 274), (434, 320)):
         n = Newton(w, h, seed=6); start(n); n.run(100); L = n.ip.send(n.base, 'Layout', [])
         box = [L[k] for k in L if isinstance(L[k], Frame)] + list(L[sym('btns')])
         q = [[b[sym(k)] for k in ('left', 'top', 'right', 'bottom')] for b in box]
